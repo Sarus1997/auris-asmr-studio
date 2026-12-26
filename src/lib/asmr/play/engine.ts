@@ -1,4 +1,12 @@
-import { AMBIENCE, MIC_BY_ID, TRIGGER_BY_ID, type MicId, type SpaceMode, type TriggerDef } from "@/lib/asmr/play/catalog";
+import {
+  AMBIENCE,
+  MIC_BY_ID,
+  TRIGGER_BY_ID,
+  type MicId,
+  type SpaceMode,
+  type TriggerDef,
+} from "@/lib/asmr/play/catalog";
+import { balance, blendFoley, stereoMeter } from "./hybrid";
 import { buildBanks, type Bank } from "@/lib/asmr/play/synth";
 
 export type Mix = {
@@ -15,8 +23,8 @@ type Space = {
   gain: number;
   prox: number;
   pan: number;
-  left: number;
-  right: number;
+  detail: number;
+  canal: number;
 };
 
 function clamp(n: number, min: number, max: number) {
@@ -28,25 +36,28 @@ export function place(u: number, v: number, width: number): Space {
   const vv = clamp(v, -1.15, 1.15);
   const az = (uu / 1.2) * (Math.PI / 2) * (0.45 + width * 0.7);
   const el = -vv * 0.38;
-  const dl = Math.hypot(uu + 0.82, vv);
-  const dr = Math.hypot(uu - 0.82, vv);
-  const close = 1 / (1 + 1.35 * Math.min(dl, dr) ** 2);
+  // The visible ears are 72 SVG units from centre; coordinates use a 108-unit radius.
+  const distance = Math.hypot(Math.abs(uu) - 2 / 3, vv);
+  const close = Math.exp(-2.7 * distance ** 2);
+  const canal = Math.exp(-55 * distance ** 2);
   const c = Math.cos(el);
   return {
     x: Math.sin(az) * c,
     y: Math.sin(el),
-    z: -Math.cos(az) * c,
-    gain: 0.42 + 0.7 * close,
-    prox: 8 * close * close,
+    z: (vv - 0.1) * 1.45 * Math.cos(az),
+    gain: 0.52 + 0.56 * close,
+    prox: 4 * close + 1.5 * canal,
     pan: clamp(uu / 1.2, -1, 1) * width,
-    left: clamp(0.5 - uu * 0.45, 0, 1) * (0.35 + 0.65 * close),
-    right: clamp(0.5 + uu * 0.45, 0, 1) * (0.35 + 0.65 * close),
+    detail: 3.4 * close - 5 * Math.max(0, vv) - 1.4 * canal,
+    canal: canal * 3,
   };
 }
 
 class Bus {
   input: GainNode;
   prox: BiquadFilterNode;
+  detail: BiquadFilterNode;
+  canal: BiquadFilterNode;
   panner: PannerNode;
   out: GainNode;
   pan: StereoPannerNode;
@@ -65,7 +76,14 @@ class Bus {
     this.pan = ctx.createStereoPanner();
     this.out = ctx.createGain();
     this.input.connect(this.prox);
-    this.prox.connect(this.panner);
+    this.detail = ctx.createBiquadFilter();
+    this.detail.type = "highshelf";
+    this.detail.frequency.value = 4200;
+    this.canal = ctx.createBiquadFilter();
+    this.canal.type = "peaking";
+    this.canal.frequency.value = 2650;
+    this.canal.Q.value = 1.25;
+    this.prox.connect(this.detail).connect(this.canal).connect(this.panner);
     this.panner.connect(this.pan);
     this.pan.connect(this.out);
     this.out.connect(dest);
@@ -87,6 +105,8 @@ class Bus {
     set(this.panner.positionY, space.y);
     set(this.panner.positionZ, space.z);
     set(this.prox.gain, space.prox);
+    set(this.detail.gain, space.detail);
+    set(this.canal.gain, space.canal);
     set(this.out.gain, space.gain);
     set(this.pan.pan, space.pan);
   }
@@ -127,6 +147,7 @@ export class PlayEngine {
   private micPeak: BiquadFilterNode | null = null;
   private texture = {
     src: null as AudioBufferSourceNode | null,
+    fade: null as GainNode | null,
     filter: null as BiquadFilterNode | null,
     gain: null as GainNode | null,
     bus: null as Bus | null,
@@ -134,6 +155,7 @@ export class PlayEngine {
   };
   private wash = {
     src: null as AudioBufferSourceNode | null,
+    fade: null as GainNode | null,
     filter: null as BiquadFilterNode | null,
     gain: null as GainNode | null,
     bus: null as Bus | null,
@@ -142,7 +164,13 @@ export class PlayEngine {
   private amb = new Map<string, { gain: GainNode; src: AudioBufferSourceNode }>();
   private mix: Mix = { volume: 0.72, width: 0.78, room: 0.22, soft: 0.28 };
   private trigger: TriggerDef = TRIGGER_BY_ID.wood;
-  private lastShot = -1;
+  private lastShot = new Map<string, number>();
+  private lastStroke = new Map<string, number>();
+  private pressure = 0.5;
+  private strokeRate = 1;
+  private nextGrain = 0;
+  private grainVariant = 0;
+  readLevels?: ReturnType<typeof stereoMeter>;
   private holding = false;
   private holdU = 0;
   private holdV = 0;
@@ -156,6 +184,10 @@ export class PlayEngine {
   private orbit = 0;
   private depth = 0.82;
   private fore = 0.8;
+  private initialAmbience: Record<string, number> = {};
+  queueAmbience(levels: Record<string, number>) {
+    this.initialAmbience = levels;
+  }
   private thunderLevel = 0;
   private thunderAt = 0;
   private washId: string | null = null;
@@ -188,6 +220,12 @@ export class PlayEngine {
     const ctx = new Ctor({ latencyHint: "interactive" });
     this.ctx = ctx;
     this.banks = buildBanks(ctx);
+    balance(this.banks);
+    void blendFoley(ctx, this.banks).then(() => {
+      // Swap a sounding loop only after the current stroke has died away.
+      if (!this.holding && this.speed < 0.02) this.applyTexture(true);
+      this.applyWash(true);
+    });
     const listener = ctx.listener;
     listener.positionX.value = 0;
     listener.positionY.value = 0;
@@ -203,9 +241,9 @@ export class PlayEngine {
     soft.type = "lowpass";
     soft.frequency.value = 18000 - this.mix.soft * 12000;
     const comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = -14;
+    comp.threshold.value = -19;
     comp.knee.value = 12;
-    comp.ratio.value = 2.2;
+    comp.ratio.value = 3.4;
     comp.attack.value = 0.004;
     comp.release.value = 0.18;
     const micLow = ctx.createBiquadFilter();
@@ -223,7 +261,14 @@ export class PlayEngine {
     comp.connect(micLow);
     micLow.connect(micHigh);
     micHigh.connect(micPeak);
-    micPeak.connect(master);
+    const guard = ctx.createDynamicsCompressor();
+    guard.threshold.value = -5;
+    guard.ratio.value = 16;
+    guard.knee.value = 2;
+    guard.attack.value = 0.001;
+    guard.release.value = 0.12;
+    micPeak.connect(guard).connect(master);
+    this.readLevels = stereoMeter(ctx, master);
     master.connect(ctx.destination);
 
     this.master = master;
@@ -253,6 +298,9 @@ export class PlayEngine {
     this.applyMic(ctx.currentTime);
     this.applyWash(true);
     this.ready = true;
+    for (const [id, level] of Object.entries(this.initialAmbience)) {
+      if (level > 0) this.setAmbience(id, level);
+    }
     this.pump();
     void ctx.resume();
   }
@@ -296,11 +344,11 @@ export class PlayEngine {
     const mic = MIC_BY_ID[this.micId];
     if (!this.micLow || !this.micHigh || !this.micPeak) return;
     this.micLow.frequency.setTargetAtTime(mic.lowF, now, 0.05);
-    this.micLow.gain.setTargetAtTime(mic.low, now, 0.05);
+    this.micLow.gain.setTargetAtTime(mic.low * 1.15, now, 0.05);
     this.micHigh.frequency.setTargetAtTime(mic.highF, now, 0.05);
-    this.micHigh.gain.setTargetAtTime(mic.high, now, 0.05);
+    this.micHigh.gain.setTargetAtTime(mic.high * 1.25, now, 0.05);
     this.micPeak.frequency.setTargetAtTime(mic.peakF, now, 0.05);
-    this.micPeak.gain.setTargetAtTime(mic.peak, now, 0.05);
+    this.micPeak.gain.setTargetAtTime(mic.peak * 1.35, now, 0.05);
     const hrtf = mic.hrtf && this.depth > 0.08;
     for (const bus of this.buses) bus.setHrtf(hrtf);
     this.texture.bus?.setHrtf(hrtf);
@@ -337,7 +385,10 @@ export class PlayEngine {
       proc.onaudioprocess = (event) => {
         if (!this.recording) return;
         this.wavL.push(new Float32Array(event.inputBuffer.getChannelData(0)));
-        const right = event.inputBuffer.numberOfChannels > 1 ? event.inputBuffer.getChannelData(1) : event.inputBuffer.getChannelData(0);
+        const right =
+          event.inputBuffer.numberOfChannels > 1
+            ? event.inputBuffer.getChannelData(1)
+            : event.inputBuffer.getChannelData(0);
         this.wavR.push(new Float32Array(right));
       };
       master.connect(proc);
@@ -404,6 +455,7 @@ export class PlayEngine {
   setTrigger(id: string) {
     const next = TRIGGER_BY_ID[id];
     if (!next) return;
+    this.up();
     this.trigger = next;
     this.speed = 0;
     this.applyTexture(true);
@@ -413,29 +465,42 @@ export class PlayEngine {
     return this.trigger;
   }
 
-  press(u: number, v: number) {
+  private varyStroke() {
+    const old = this.lastStroke.get(this.trigger.id) ?? -1;
+    const variant = (old + 1 + Math.floor(Math.random() * 4)) % 5;
+    this.lastStroke.set(this.trigger.id, variant);
+    this.strokeRate = 0.88 + variant * 0.06;
+  }
+
+  press(u: number, v: number, pressure = 0.5) {
     this.unlock();
+    this.speed = 0;
+    this.pressure = clamp(pressure, 0, 1);
+    this.varyStroke();
     this.holding = true;
     this.holdU = u;
     this.holdV = v;
     this.u = u;
     this.v = v;
-    if (this.trigger.kind !== "texture") this.shot(u, v, 1);
+    if (this.trigger.kind !== "texture") this.shot(u, v, 0.78 + this.pressure * 0.44);
     else this.speed = Math.max(this.speed, 0.25);
     this.armRoll();
     this.applyTexture(false);
   }
 
-  move(u: number, v: number, speed: number, buttons: boolean) {
+  move(u: number, v: number, speed: number, buttons: boolean, pressure?: number) {
     if (!this.ctx) return;
     this.u = u;
     this.v = v;
+    if (this.speed < 0.08 && speed > 0.016) this.varyStroke();
+    const force = pressure ?? (buttons ? 0.4 + Math.min(0.55, speed * 3) : 0.12);
+    this.pressure += (force - this.pressure) * 0.36;
     if (buttons) {
       this.holdU = u;
       this.holdV = v;
       this.holding = true;
     }
-    this.speed = Math.max(speed * 5.5, this.speed * 0.6);
+    this.speed = Math.min(1.45, Math.max(speed * 5.5, this.speed * 0.6));
     const travelled = Math.hypot(u - this.popU, v - this.popV);
     const wantsPop = this.trigger.dragPops || (this.trigger.kind === "mixed" && speed > 0.045);
     if (wantsPop && travelled > 0.11) {
@@ -464,6 +529,8 @@ export class PlayEngine {
     this.unlock();
     this.u = u;
     this.v = v;
+    if (this.speed < 0.08 && speed >= 0.08) this.varyStroke();
+    this.pressure = clamp(0.3 + speed * 0.6, 0.25, 1);
     this.speed = speed;
     this.applyTexture(false);
   }
@@ -488,22 +555,28 @@ export class PlayEngine {
     const bank = banks.get(id);
     if (!bank || bank.shots.length === 0) return;
     let index = (Math.random() * bank.shots.length) | 0;
-    if (index === this.lastShot) index = (index + 1) % bank.shots.length;
-    this.lastShot = index;
+    const previous = this.lastShot.get(id);
+    if (previous !== undefined)
+      index =
+        (previous + 1 + Math.floor(Math.random() * (bank.shots.length - 1))) % bank.shots.length;
+    if ((id === "wood" || id === "glass") && previous !== undefined && previous % 4 === index % 4) {
+      index = (index + 1) % bank.shots.length;
+    }
+    this.lastShot.set(id, index);
     const bus = this.buses[this.nextBus++ % this.buses.length];
     const space = this.shape(u, v);
     const when = ctx.currentTime + 0.008;
     bus.set(space, when, 0);
-    this.followEars(space);
     const src = ctx.createBufferSource();
     src.buffer = bank.shots[index];
+    src.playbackRate.value = 0.955 + 0.05 * Math.random() + this.pressure * 0.04;
     const gain = ctx.createGain();
-    const peak = this.trigger.gain * this.fore * level * (0.82 + Math.random() * 0.28);
+    const peak = this.trigger.gain * this.fore * level * (0.59 + Math.random() * 0.1);
     gain.gain.setValueAtTime(peak, when);
     src.connect(gain);
     gain.connect(bus.input);
     src.start(when);
-    src.stop(when + src.buffer.duration + 0.02);
+
     src.onended = () => {
       src.disconnect();
       gain.disconnect();
@@ -528,20 +601,62 @@ export class PlayEngine {
     if (commit) this.pose = { u: uu, v: vv };
     const mic = MIC_BY_ID[this.micId];
     const depth = mic.hrtf ? this.depth : Math.min(this.depth, 0.25);
-    const spread = 0.15 + 0.85 * depth;
-    const space = place(uu * spread, vv * spread, this.mix.width * mic.width);
+
+    const space = place(uu, vv, this.mix.width * mic.width);
+    space.x *= 0.22 + 0.78 * depth;
+    space.y *= depth;
+    if (this.spaceMode === "8d") space.z = Math.sin(this.orbit);
+    if (this.spaceMode === "12d") space.z = -Math.cos(this.orbit);
+    space.z = space.z * depth - (1 - depth);
+    space.detail *= depth;
+    space.canal *= depth;
+    space.gain = 0.8 + (space.gain - 0.8) * depth;
     space.prox *= mic.prox * depth;
     space.gain *= mic.gain * gainMul;
-    space.pan *= 0.4 + 0.6 * depth;
+    // Direction and proximity cues complement each profile's static EQ.
+    if (mic.id === "shotgun") {
+      const offAxis = Math.min(1, Math.abs(uu) * 0.74 + Math.max(0, space.z));
+      space.gain *= 1 - offAxis * 0.65;
+      space.detail -= offAxis * 5;
+    } else if (mic.id === "canal") {
+      space.canal *= 1.6;
+    } else if (mic.id === "silicone") {
+      space.canal *= 0.55;
+      space.detail *= 0.5;
+    } else if (mic.id === "ms") {
+      space.gain *= 1 - Math.min(1, Math.abs(uu)) * 0.23;
+    } else if (mic.id === "boundary") {
+      space.gain *= 1 + clamp(vv, -1, 1) * 0.18;
+    }
+    space.pan = clamp(space.pan * (0.4 + 0.46 * depth), -1, 1);
     return space;
   }
 
-  private followEars(space: Space) {
-    this.ears.left += (space.left - this.ears.left) * 0.45;
-    this.ears.right += (space.right - this.ears.right) * 0.45;
+  private startLoop(layer: typeof this.texture, buffer: AudioBuffer) {
+    const ctx = this.ctx;
+    if (!ctx || !layer.filter) return;
+    const now = ctx.currentTime;
+    if (layer.src && layer.fade) {
+      layer.fade.gain.setTargetAtTime(0, now, 0.008);
+      layer.src.stop(now + 0.055);
+    }
+    const fade = ctx.createGain();
+    fade.gain.setValueAtTime(0, now);
+    fade.gain.linearRampToValueAtTime(1, now + 0.022);
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+    src.connect(fade).connect(layer.filter);
+    src.onended = () => {
+      src.disconnect();
+      fade.disconnect();
+    };
+    src.start(now, Math.random() * buffer.duration);
+    layer.src = src;
+    layer.fade = fade;
   }
 
-  private applyTexture(force: boolean) {
+  private applyTexture(restart: boolean) {
     const ctx = this.ctx;
     const banks = this.banks;
     const id = this.trigger.texture;
@@ -550,35 +665,67 @@ export class PlayEngine {
       this.texture.gain.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.05);
       return;
     }
-    if (force || this.texture.bank !== id) {
+    if (
+      restart ||
+      this.texture.bank !== id ||
+      (this.speed < 0.02 && this.texture.src?.buffer !== banks.get(id)?.loop)
+    ) {
       this.texture.bank = id;
       const bank = banks.get(id);
       if (bank?.loop) {
-        try {
-          this.texture.src?.stop();
-        } catch {
-          /* already stopped */
-        }
-        const src = ctx.createBufferSource();
-        src.buffer = bank.loop;
-        src.loop = true;
-        src.connect(this.texture.filter);
-        src.start();
-        this.texture.src = src;
+        this.startLoop(this.texture, bank.loop);
       }
     }
     const moving = this.speed > 0.08;
-    const amount = moving ? this.trigger.gain * this.fore * clamp(0.25 + this.speed, 0.25, 1.15) : 0.0001;
+    const contact = Math.exp(-18 * ((Math.abs(this.u) - 2 / 3) ** 2 + this.v ** 2));
+    const force = this.pressure;
+    const trim = id === "whisper" ? 2.15 : id === "breath" ? 1.48 : id === "brush" ? 1.32 : 1;
+    const amount = moving
+      ? trim *
+        this.trigger.gain *
+        this.fore *
+        (0.78 + force * 0.38) *
+        clamp(0.51 + this.speed * 0.7, 0.5, 1.15)
+      : 0.0001;
     const base = this.trigger.tone ?? 900;
-    const bright = base + this.speed * (this.trigger.tone ? 2200 : 5200);
+    const bright =
+      base + 850 + force * 1100 + contact * 2300 + this.speed * (this.trigger.tone ? 2200 : 5200);
+    this.texture.src?.playbackRate.setTargetAtTime(
+      this.strokeRate * (0.92 + this.speed * 0.24 - force * 0.08),
+      ctx.currentTime,
+      0.055,
+    );
     const now = ctx.currentTime;
     this.texture.gain.gain.setTargetAtTime(Math.max(0.0001, amount), now, moving ? 0.03 : 0.08);
     this.texture.filter.frequency.setTargetAtTime(clamp(bright, 280, 12000), now, 0.05);
-    const focused = this.trigger.id === "ear" || this.trigger.id.startsWith("ear-") || this.trigger.id === "scratch" || this.trigger.id === "file";
-    this.texture.filter.Q.setTargetAtTime(focused ? 2.2 : 0.7, now, 0.05);
+    const focused =
+      this.trigger.id === "ear" ||
+      this.trigger.id.startsWith("ear-") ||
+      this.trigger.id === "scratch" ||
+      this.trigger.id === "file";
+    this.texture.filter.Q.setTargetAtTime(focused ? 0.8 + force * 0.22 : 0.7, now, 0.05);
+    // A short, windowed fragment adds fine contact variations without restarting the bed.
+    const loop = this.texture.src?.buffer;
+    if (moving && loop && contact > 0.15 && now >= this.nextGrain) {
+      this.grainVariant = (this.grainVariant + 1 + Math.floor(Math.random() * 6)) % 7;
+      this.nextGrain = now + (0.05 + Math.random() * 0.12) / (0.8 + this.speed);
+      const grain = ctx.createBufferSource();
+      grain.buffer = loop;
+      grain.playbackRate.value = this.strokeRate * (1.08 + 0.25 * force);
+      const envelope = ctx.createGain();
+      envelope.gain.setValueAtTime(0, now);
+      envelope.gain.linearRampToValueAtTime(contact * (0.14 + 0.28 * force), now + 0.012);
+      envelope.gain.linearRampToValueAtTime(0, now + 0.085);
+      grain.connect(envelope).connect(this.texture.filter);
+      grain.start(now, (this.grainVariant / 7) * loop.duration);
+      grain.stop(now + 0.09);
+      grain.onended = () => {
+        grain.disconnect();
+        envelope.disconnect();
+      };
+    }
     const space = this.shape(this.u, this.v);
     this.texture.bus.set(space, now, 0.04);
-    if (moving) this.followEars(space);
   }
 
   private applyWash(force: boolean) {
@@ -595,24 +742,18 @@ export class PlayEngine {
       this.wash.bank = def.texture;
       const bank = banks.get(def.texture);
       if (bank?.loop) {
-        try {
-          this.wash.src?.stop();
-        } catch {
-          /* already stopped */
-        }
-        const src = ctx.createBufferSource();
-        src.buffer = bank.loop;
-        src.loop = true;
-        src.connect(this.wash.filter);
-        src.start();
-        this.wash.src = src;
+        this.startLoop(this.wash, bank.loop);
       }
     }
     const breath = 0.65 + 0.35 * Math.sin(ctx.currentTime * 0.35);
     const now = ctx.currentTime;
     this.wash.gain.gain.setTargetAtTime(def.gain * this.washLevel * breath, now, 0.15);
     this.wash.filter.frequency.setTargetAtTime(def.tone ?? 1600, now, 0.1);
-    this.wash.bus.set(this.shape(this.washU, Math.sin(ctx.currentTime * 0.2) * 0.12, false), now, 0.12);
+    this.wash.bus.set(
+      this.shape(this.washU, Math.sin(ctx.currentTime * 0.2) * 0.12, false),
+      now,
+      0.12,
+    );
   }
 
   private tickThunder() {
@@ -653,7 +794,11 @@ export class PlayEngine {
     if (!roll || this.trigger.kind === "texture") return;
     const tick = () => {
       if (!this.holding) return;
-      this.shot(this.holdU + (Math.random() - 0.5) * 0.05, this.holdV + (Math.random() - 0.5) * 0.04, 0.72);
+      this.shot(
+        this.holdU + (Math.random() - 0.5) * 0.05,
+        this.holdV + (Math.random() - 0.5) * 0.04,
+        0.72,
+      );
       this.rollTimer = window.setTimeout(tick, roll[0] + Math.random() * (roll[1] - roll[0]));
     };
     this.rollTimer = window.setTimeout(tick, roll[0]);
@@ -686,8 +831,7 @@ export class PlayEngine {
       this.applyTexture(false);
       this.applyWash(false);
       this.tickThunder();
-      this.ears.left *= 0.94;
-      this.ears.right *= 0.94;
+
       window.setTimeout(loop, 40);
     };
     loop();

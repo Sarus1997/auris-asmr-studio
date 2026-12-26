@@ -1,5 +1,16 @@
-import { useEffect, useState } from "react";
-import { Headphones, Pause, Timer } from "lucide-react";
+import { useEffect, useState, useRef } from "react";
+import {
+  Headphones,
+  Pause,
+  Timer,
+  Maximize2,
+  Minimize2,
+  Star,
+  Bookmark,
+  Trash2,
+  X,
+} from "lucide-react";
+import { micLabels } from "./mic-art";
 import { StageView } from "@/components/asmr/stage-view";
 import {
   AMBIENCE,
@@ -15,6 +26,8 @@ import {
   type SpaceMode,
 } from "@/lib/asmr/play/catalog";
 import { player } from "@/lib/asmr/play/engine";
+
+import { preloadFoley } from "@/lib/asmr/play/hybrid";
 
 const KEY = "auris-stage-v3";
 const TIMERS = [15, 30, 45, 60];
@@ -38,7 +51,9 @@ type Saved = {
   fore: number;
 };
 
-function load(): Saved {
+type Preset = Saved & { name: string; washId: string | null; washVol: number };
+
+function load(fromBrowser = false): Saved {
   const base: Saved = {
     trigger: "wood",
     volume: 0.72,
@@ -51,7 +66,7 @@ function load(): Saved {
     depth: 0.82,
     fore: 0.75,
   };
-  if (typeof window === "undefined") return base;
+  if (!fromBrowser) return base;
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) || "{}") as Partial<Saved>;
     return {
@@ -70,7 +85,16 @@ function load(): Saved {
 }
 
 export function Studio() {
-  const saved = load();
+  const [saved] = useState(() => load());
+  const [hydrated, setHydrated] = useState(false);
+  const [favorites, setFavorites] = useState<string[]>([]);
+  const [onlyStars, setOnlyStars] = useState(false);
+  const [presets, setPresets] = useState<Preset[]>([]);
+  const [name, setName] = useState("");
+  const [notice, setNotice] = useState("");
+  const [expanded, setExpanded] = useState(false);
+  const stage = useRef<HTMLElement>(null);
+  const library = useRef<HTMLDialogElement>(null);
   const [triggerId, setTriggerId] = useState(saved.trigger);
   const [volume, setVolume] = useState(saved.volume);
   const [width, setWidth] = useState(saved.width);
@@ -101,8 +125,97 @@ export function Studio() {
   const micInfo = MICS.find((item) => item.id === mic) ?? MICS[0];
   const step = ritual === null ? null : EAR_STEPS[ritual];
 
+  const starred = favorites.includes(triggerId);
+  const visibleTools = onlyStars
+    ? TRIGGERS.filter((tool) => favorites.includes(tool.id))
+    : TRIGGERS;
+  function restore(data: Saved) {
+    setTriggerId(data.trigger);
+    player.setTrigger(data.trigger);
+    setVolume(data.volume);
+    setWidth(data.width);
+    setRoom(data.room);
+    setSoft(data.soft);
+    setDepth(data.depth);
+    setFore(data.fore);
+    setSpace(data.space);
+    setMic(data.mic);
+    setAmb(data.amb);
+  }
+
   useEffect(() => {
-    const data: Saved = { trigger: triggerId, volume, width, room, soft, space, mic, amb, depth, fore };
+    preloadFoley();
+    const data = load(true);
+    restore(data);
+    player.queueAmbience(data.amb);
+    try {
+      const list = JSON.parse(localStorage.getItem(KEY + "-stars") || "[]");
+      const mixes = JSON.parse(localStorage.getItem(KEY + "-mixes") || "[]");
+      if (Array.isArray(list)) setFavorites(list.filter((id) => TRIGGERS.some((t) => t.id === id)));
+      if (Array.isArray(mixes))
+        setPresets(mixes.filter((p) => p?.name && p.amb && TRIGGER_BY_ID[p.trigger]));
+    } catch {
+      setNotice("อ่านชุดเสียงในเครื่องไม่ได้");
+    }
+    setHydrated(true);
+    const sync = () => setExpanded(document.fullscreenElement === stage.current);
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setExpanded(false);
+    };
+    document.addEventListener("fullscreenchange", sync);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("fullscreenchange", sync);
+      document.removeEventListener("keydown", escape);
+    };
+  }, []);
+
+  async function toggleStage() {
+    if (expanded) {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      setExpanded(false);
+    } else {
+      try {
+        await stage.current!.requestFullscreen();
+      } catch {
+        setExpanded(true);
+      }
+    }
+  }
+
+  function saveList(key: string, items: unknown[]) {
+    try {
+      localStorage.setItem(KEY + key, JSON.stringify(items));
+      setNotice("");
+      return true;
+    } catch {
+      setNotice("บันทึกไม่ได้ โปรดตรวจพื้นที่เก็บข้อมูลของเบราว์เซอร์");
+      return false;
+    }
+  }
+
+  function toggleStar() {
+    const next = starred ? favorites.filter((id) => id !== triggerId) : [...favorites, triggerId];
+    if (saveList("-stars", next)) {
+      setFavorites(next);
+      if (!next.length) setOnlyStars(false);
+    } else library.current?.showModal();
+  }
+
+  useEffect(() => {
+    if (!hydrated) return;
+    const data: Saved = {
+      trigger: triggerId,
+      volume,
+      width,
+      room,
+      soft,
+      space,
+      mic,
+      amb,
+      depth,
+      fore,
+    };
     try {
       localStorage.setItem(KEY, JSON.stringify(data));
     } catch {
@@ -113,7 +226,7 @@ export function Studio() {
     player.setMic(mic);
     player.setDepth(depth);
     player.setForeground(fore);
-  }, [triggerId, volume, width, room, soft, space, mic, amb, depth, fore]);
+  }, [hydrated, triggerId, volume, width, room, soft, space, mic, amb, depth, fore]);
 
   useEffect(() => {
     player.setWash(washId, washVol);
@@ -121,7 +234,19 @@ export function Studio() {
 
   useEffect(() => {
     if (!auto) return;
-    const textures = ["ear-metal", "ear-wood", "ear-swab", "ear-spoon", "ear-bamboo", "brush", "cotton", "crinkle", "scratch", "breath", "leather"];
+    const textures = [
+      "ear-metal",
+      "ear-wood",
+      "ear-swab",
+      "ear-spoon",
+      "ear-bamboo",
+      "brush",
+      "cotton",
+      "crinkle",
+      "scratch",
+      "breath",
+      "leather",
+    ];
     const taps = ["wood", "mic", "glass", "plastic", "clip", "spoon"];
     const beds = ["cotton", "brush", "whisper", "leather"];
     let mode: "rest" | "move" | "tap" = "rest";
@@ -167,10 +292,15 @@ export function Studio() {
       if (mode === "move") {
         side += drift * 0.05 + (Math.random() - 0.5) * 0.012;
         if (side > 0.92 || side < -0.92) drift *= -1;
-        const speed = Math.random() < 0.07 ? 0 : energy * (0.4 + 0.6 * Math.abs(Math.sin(clock * 1.3)));
+        const speed =
+          Math.random() < 0.07 ? 0 : energy * (0.4 + 0.6 * Math.abs(Math.sin(clock * 1.3)));
         player.strokeAt(side, Math.sin(clock * 0.7) * 0.05, speed);
       } else if (mode === "tap" && Math.random() < 0.34) {
-        player.tapAt(side + (Math.random() - 0.5) * 0.18, (Math.random() - 0.5) * 0.08, 0.4 + Math.random() * 0.55);
+        player.tapAt(
+          side + (Math.random() - 0.5) * 0.18,
+          (Math.random() - 0.5) * 0.08,
+          0.4 + Math.random() * 0.55,
+        );
       }
     }, 80);
     return () => window.clearInterval(id);
@@ -183,7 +313,10 @@ export function Studio() {
     const steps =
       session.steps.length > 0
         ? session.steps
-        : [...TRIGGERS].sort(() => Math.random() - 0.5).slice(0, 8).map((item) => item.id);
+        : [...TRIGGERS]
+            .sort(() => Math.random() - 0.5)
+            .slice(0, 8)
+            .map((item) => item.id);
     let index = 0;
     let elapsed = 0;
     let cursor = Math.random() * 6;
@@ -244,7 +377,7 @@ export function Studio() {
         v = Math.cos(t * 0.8) * 0.2;
         speed = 0.26;
       } else if (current.motion === "canal") {
-        u = side * 0.9 + Math.sin(t * 1.3) * 0.035;
+        u = side * (2 / 3) + Math.sin(t * 1.3) * 0.035;
         v = Math.sin(t * 0.7) * 0.04;
         speed = 0.16 + (Math.sin(t * 3) > 0.55 ? 0.22 : 0);
       } else {
@@ -300,7 +433,7 @@ export function Studio() {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
+      if (target?.closest("input,textarea,select,button,dialog,a")) return;
       if (event.repeat) return;
       if (event.code === "Space" || event.code === "Enter") {
         event.preventDefault();
@@ -348,8 +481,8 @@ export function Studio() {
 
   return (
     <div className="min-h-dvh bg-bg text-fg">
-      <main className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-5 px-4 pt-5 pb-10">
-        <header className="flex items-center justify-between gap-2">
+      <main className="mx-auto flex w-full min-w-0 max-w-3xl lg:max-w-[1498px] lg:px-8 lg:pt-4 lg:gap-3 flex-col gap-5 px-4 pt-5 pb-10">
+        <header className="lg:[&_.h-11]:h-9 lg:[&_.w-11]:w-9 flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-3">
             <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-line bg-surface">
               <Headphones className="text-copper" size={20} strokeWidth={1.75} aria-hidden="true" />
@@ -360,6 +493,18 @@ export function Studio() {
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              className="flex h-11 items-center gap-2 rounded-full border border-line bg-surface px-3 text-sm"
+              aria-label="ชุดเสียงของฉัน"
+              onClick={() => {
+                setNotice("");
+                library.current?.showModal();
+              }}
+            >
+              <Bookmark size={16} />
+              <span className="hidden sm:inline">ชุดเสียงของฉัน</span>
+            </button>
             <button
               type="button"
               aria-pressed={recording}
@@ -423,6 +568,101 @@ export function Studio() {
           </div>
         </header>
 
+        <dialog ref={library} aria-label="ชุดเสียงของฉัน" className="auris-dialog">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xl">ชุดเสียงของฉัน</h2>
+            <button aria-label="ปิด" onClick={() => library.current?.close()}>
+              <X size={20} />
+            </button>
+          </div>
+          <p className="my-3 text-sm text-muted">
+            เก็บเครื่องมือ ไมค์ มิติเสียง และระดับเสียงทุกชั้นในเบราว์เซอร์นี้
+          </p>
+          <form
+            className="flex gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!name.trim()) return;
+              if (presets.some((p) => p.name === name.trim())) {
+                setNotice("ชื่อนี้มีแล้ว ลองตั้งชื่อใหม่");
+                return;
+              }
+              const next = [
+                {
+                  name: name.trim(),
+                  trigger: triggerId,
+                  volume,
+                  width,
+                  room,
+                  soft,
+                  space,
+                  mic,
+                  amb,
+                  depth,
+                  fore,
+                  washId,
+                  washVol,
+                },
+                ...presets,
+              ];
+              if (saveList("-mixes", next)) {
+                setPresets(next);
+                setName("");
+                setNotice("บันทึกชุดเสียงแล้ว");
+              }
+            }}
+          >
+            <input
+              className="min-w-0 grow rounded-md border border-line bg-bg px-3"
+              aria-label="ชื่อชุดเสียง"
+              placeholder="ชื่อชุดเสียง"
+              maxLength={48}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+            />
+            <button
+              disabled={!name.trim()}
+              className="rounded-md bg-copper px-4 text-bg disabled:opacity-50"
+            >
+              บันทึก
+            </button>
+          </form>
+          <p role="status" className="my-2 text-sm text-copper">
+            {notice}
+          </p>
+          {presets.map((p) => (
+            <div key={p.name} className="flex items-center gap-2 border-t border-line">
+              <button
+                className="min-w-0 grow py-3 text-left"
+                onClick={() => {
+                  setAuto(false);
+                  setSessionId(null);
+                  setRitual(null);
+                  setOnlyStars(false);
+                  restore(p);
+                  setWashId(p.washId);
+                  setWashVol(p.washVol);
+                  for (const item of AMBIENCE) player.setAmbience(item.id, p.amb[item.id] ?? 0);
+                  library.current?.close();
+                }}
+              >
+                <span className="block truncate">{p.name}</span>
+                <span className="text-sm text-muted">
+                  {TRIGGER_BY_ID[p.trigger].name} · {micLabels[p.mic]} · {p.space.toUpperCase()}
+                </span>
+              </button>
+              <button
+                aria-label={"ลบ " + p.name}
+                onClick={() => {
+                  const next = presets.filter((item) => item !== p);
+                  if (saveList("-mixes", next)) setPresets(next);
+                }}
+              >
+                <Trash2 size={17} />
+              </button>
+            </div>
+          ))}
+        </dialog>
         {clip ? (
           <section className="rounded-xl border border-line bg-surface p-4">
             <div className="flex items-center justify-between gap-3">
@@ -435,339 +675,460 @@ export function Studio() {
           </section>
         ) : null}
 
-        <section className="overflow-hidden rounded-xl border border-line bg-surface">
-          <StageView
-            label={step?.hint ?? trigger.hint}
-            onGesture={(kind) => {
-              if (kind === "down") {
-                setSessionId(null);
-                setRitual(null);
-                setAuto(false);
-              }
-            }}
-          />
-          <div className="px-4 pb-4">
-            <p className="text-center font-medium">{trigger.name}</p>
-            <p className="mt-1 min-h-10 text-center text-sm text-muted">{step?.hint ?? trigger.hint}</p>
-          </div>
-        </section>
-
-        <section className="rounded-xl border border-line bg-surface p-4">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-medium">เล่นสด</h2>
-              <p className="mt-1 text-sm text-muted">สลับเอง มีช่วงเงียบ จังหวะไม่ซ้ำ</p>
-            </div>
-            <button
-              type="button"
-              aria-pressed={auto}
-              className={
-                auto
-                  ? "h-11 shrink-0 rounded-full bg-copper px-4 text-sm font-medium text-bg"
-                  : "h-11 shrink-0 rounded-full border border-line px-4 text-sm"
-              }
-              onClick={() => {
-                player.unlock();
-                setSessionId(null);
-                setRitual(null);
-                setAuto((on) => !on);
-              }}
+        <div className="studio-layout">
+          <div className="studio-column studio-performance">
+            <section
+              ref={stage}
+              data-expanded={expanded}
+              className="studio-stage relative overflow-hidden rounded-xl border border-line bg-surface"
             >
-              {auto ? "หยุด" : "เปิดออโต้"}
-            </button>
-          </div>
-        </section>
-
-        <section>
-          <div className="mb-3 flex items-baseline justify-between gap-3">
-            <h2 className="text-lg font-medium">มิติเสียง</h2>
-            <p className="text-sm text-muted">{spaceInfo.hint}</p>
-          </div>
-          <div className="grid grid-cols-3 gap-2">
-            {SPACES.map((item) => (
               <button
-                key={item.id}
-                type="button"
-                aria-pressed={space === item.id}
-                className={
-                  space === item.id
-                    ? "h-11 rounded-full bg-copper text-sm font-medium text-bg"
-                    : "h-11 rounded-full border border-line bg-surface text-sm"
-                }
-                onClick={() => setSpace(item.id)}
+                className="stage-action left-3"
+                aria-label={starred ? "นำออกจากรายการโปรด" : "เพิ่มในรายการโปรด"}
+                aria-pressed={starred}
+                onClick={toggleStar}
               >
-                {item.name}
+                <Star size={18} fill={starred ? "currentColor" : "none"} />
               </button>
-            ))}
-          </div>
-        </section>
-
-        <section>
-          <div className="mb-3 flex items-baseline justify-between gap-3">
-            <h2 className="text-lg font-medium">ไมค์</h2>
-            <p className="min-w-0 truncate text-sm text-muted">{micInfo.hint}</p>
-          </div>
-          <div className="chip-row w-full min-w-0">
-            {MICS.map((item) => {
-              const on = mic === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-pressed={on}
-                  className={
-                    on
-                      ? "h-11 shrink-0 rounded-full bg-copper px-4 text-sm font-medium text-bg"
-                      : "h-11 shrink-0 rounded-full border border-line bg-surface px-4 text-sm"
+              <button
+                className="stage-action right-3"
+                aria-label={expanded ? "ออกจากเต็มจอ" : "เต็มจอ"}
+                onClick={toggleStage}
+              >
+                {expanded ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
+              </button>
+              <StageView
+                mic={mic}
+                tool={trigger}
+                label={step?.hint ?? trigger.hint}
+                onGesture={(kind) => {
+                  if (kind === "down") {
+                    setSessionId(null);
+                    setRitual(null);
+                    setAuto(false);
                   }
-                  onClick={() => setMic(item.id)}
-                >
-                  {item.name}
-                </button>
-              );
-            })}
-          </div>
-          <div className="mt-4">
-            <Slider label="ความลึก 2D ถึง 3D" value={depth} min={0} max={100} onChange={(value) => setDepth(value / 100)} />
-          </div>
-        </section>
+                }}
+              />
+              <div className="px-4 pb-4">
+                {expanded ? (
+                  <div className="flex justify-center gap-2">
+                    <select
+                      aria-label="ไมค์บนเวที"
+                      className="min-w-0 max-w-[47%] rounded-md bg-bg px-2 py-2"
+                      value={mic}
+                      onChange={(event) => setMic(event.target.value as MicId)}
+                    >
+                      {MICS.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {micLabels[item.id]}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="เครื่องมือบนเวที"
+                      value={triggerId}
+                      className="min-w-0 max-w-[47%] rounded-md bg-bg px-2 py-2"
+                      onChange={(event) => choose(event.target.value)}
+                    >
+                      {TRIGGERS.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : (
+                  <p className="text-center font-medium">{trigger.name}</p>
+                )}
+                <p className="mt-1 min-h-10 text-center text-sm text-muted">
+                  {step?.hint ?? trigger.hint}
+                </p>
+              </div>
+            </section>
 
-        <section className="rounded-xl border border-line bg-surface p-4">
-          <h2 className="text-lg font-medium">สองชั้น</h2>
-          <p className="mt-1 text-sm text-muted">ชั้นมืออยู่ใกล้หู ชั้นรองปูด้านหลัง ธรรมชาติอยู่กลางแบบ 2D</p>
-          <div className="mt-3 grid gap-3">
-            <Slider label="ชั้นมือ" value={fore} min={0} max={100} onChange={(value) => setFore(value / 100)} />
-            <Slider
-              label="ชั้นรอง"
-              value={washVol}
-              min={0}
-              max={100}
-              onChange={(value) => {
-                const level = value / 100;
-                setWashVol(level);
-                if (level < 0.02) setWashId(null);
-                else if (!washId) setWashId("cotton");
-              }}
-            />
-          </div>
-          <div className="chip-row mt-3 w-full min-w-0">
-            <button
-              type="button"
-              aria-pressed={washId === null}
-              className={
-                washId === null
-                  ? "h-11 shrink-0 rounded-full bg-copper px-4 text-sm font-medium text-bg"
-                  : "h-11 shrink-0 rounded-full border border-line bg-bg px-4 text-sm"
-              }
-              onClick={() => setWashId(null)}
-            >
-              ไม่มี
-            </button>
-            {["cotton", "brush", "whisper", "crinkle", "leather"].map((id) => {
-              const item = TRIGGER_BY_ID[id];
-              const on = washId === id;
-              return (
+            <section className="studio-live rounded-xl border border-line bg-surface p-4">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-medium">เล่นสด</h2>
+                  <p className="mt-1 text-sm text-muted">สลับเอง มีช่วงเงียบ จังหวะไม่ซ้ำ</p>
+                </div>
                 <button
-                  key={id}
                   type="button"
-                  aria-pressed={on}
+                  aria-pressed={auto}
                   className={
-                    on
+                    auto
                       ? "h-11 shrink-0 rounded-full bg-copper px-4 text-sm font-medium text-bg"
-                      : "h-11 shrink-0 rounded-full border border-line bg-bg px-4 text-sm"
-                  }
-                  onClick={() => {
-                    setWashId(id);
-                    if (washVol < 0.08) setWashVol(0.28);
-                  }}
-                >
-                  {item?.short ?? id}
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        <section className="rounded-xl border border-line bg-surface p-4">
-          <div className="flex items-baseline justify-between gap-3">
-            <h2 className="text-lg font-medium">สเตปแคะหู</h2>
-            <p className="text-sm text-muted">{ritual === null ? `${EAR_STEPS.length} แบบ` : "กำลังทำ"}</p>
-          </div>
-          <div className="mt-3 grid grid-cols-3 gap-2">
-            {EAR_STEPS.map((item, index) => {
-              const on = ritual === index;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-pressed={on}
-                  className={
-                    on
-                      ? "h-11 rounded-lg bg-copper text-sm font-medium text-bg"
-                      : "h-11 rounded-lg border border-line bg-bg text-sm"
+                      : "h-11 shrink-0 rounded-full border border-line px-4 text-sm"
                   }
                   onClick={() => {
                     player.unlock();
                     setSessionId(null);
-                    setAuto(false);
-                    if (on) setRitual(null);
-                    else {
-                      setRitual(index);
-                      setTriggerId(item.tool);
-                      player.setTrigger(item.tool);
-                    }
-                  }}
-                >
-                  {index + 1}. {item.name}
-                </button>
-              );
-            })}
-          </div>
-          <div className="mt-3 grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              aria-pressed={earSide < 0}
-              className={earSide < 0 ? "h-11 rounded-full bg-copper text-sm text-bg" : "h-11 rounded-full border border-line text-sm"}
-              onClick={() => setEarSide(-1)}
-            >
-              หูซ้าย
-            </button>
-            <button
-              type="button"
-              aria-pressed={earSide > 0}
-              className={earSide > 0 ? "h-11 rounded-full bg-copper text-sm text-bg" : "h-11 rounded-full border border-line text-sm"}
-              onClick={() => setEarSide(1)}
-            >
-              หูขวา
-            </button>
-          </div>
-        </section>
-
-        <section className="min-w-0">
-          <div className="mb-3 flex items-baseline justify-between gap-3">
-            <h2 className="text-lg font-medium">ลากแคะเอง</h2>
-            <p className="text-sm text-muted">เลือกแบบ แล้วลากบนเวที</p>
-          </div>
-          <div className="chip-row w-full min-w-0">
-            {EAR_PICKS.map((id) => {
-              const item = TRIGGER_BY_ID[id];
-              if (!item) return null;
-              const on = triggerId === id && ritual === null;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={on}
-                  className={
-                    on
-                      ? "h-11 shrink-0 rounded-full bg-copper px-4 text-sm font-medium text-bg"
-                      : "h-11 shrink-0 rounded-full border border-line bg-surface px-4 text-sm"
-                  }
-                  onClick={() => choose(id)}
-                >
-                  {item.name}
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        <section className="min-w-0">
-          <div className="mb-3 flex items-baseline justify-between gap-3">
-            <h2 className="text-lg font-medium">เล่นเอง</h2>
-            <p className="text-sm text-muted">{sessionId ? "กำลังเดินเองรอบหู" : "มือว่างได้"}</p>
-          </div>
-          <div className="chip-row w-full min-w-0">
-            {SESSIONS.map((session) => {
-              const on = sessionId === session.id;
-              return (
-                <button
-                  key={session.id}
-                  type="button"
-                  aria-pressed={on}
-                  className={
-                    on
-                      ? "h-11 shrink-0 rounded-full bg-copper px-4 text-sm font-medium text-bg"
-                      : "h-11 shrink-0 rounded-full border border-line bg-surface px-4 text-sm"
-                  }
-                  onClick={() => {
-                    player.unlock();
                     setRitual(null);
-                    setAuto(false);
-                    setSessionId(on ? null : session.id);
+                    setAuto((on) => !on);
                   }}
                 >
-                  {on ? <Pause size={14} className="mr-1 inline" aria-hidden="true" /> : null}
-                  {session.name}
+                  {auto ? "หยุด" : "เปิดออโต้"}
                 </button>
-              );
-            })}
-          </div>
-        </section>
+              </div>
+            </section>
 
-        <section className="min-w-0">
-          <div className="mb-3 flex items-baseline justify-between">
-            <h2 className="text-lg font-medium">เครื่องมือ</h2>
-            <p className="text-sm text-muted">{TRIGGERS.length} แบบ</p>
+            <section className="studio-space">
+              <div className="mb-3 flex items-baseline justify-between gap-3">
+                <h2 className="text-lg font-medium">มิติเสียง</h2>
+                <p className="text-sm text-muted">{spaceInfo.hint}</p>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {SPACES.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    aria-pressed={space === item.id}
+                    className={
+                      space === item.id
+                        ? "h-11 rounded-full bg-copper text-sm font-medium text-bg"
+                        : "h-11 rounded-full border border-line bg-surface text-sm"
+                    }
+                    onClick={() => setSpace(item.id)}
+                  >
+                    {item.name}
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            <section className="studio-mic">
+              <div className="mb-3 flex items-baseline justify-between gap-3">
+                <h2 className="text-lg font-medium">ไมค์</h2>
+                <p className="min-w-0 text-right text-sm text-muted">{micInfo.hint}</p>
+              </div>
+              <div className="chip-row w-full min-w-0">
+                {MICS.map((item) => {
+                  const on = mic === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      aria-pressed={on}
+                      className={
+                        on
+                          ? "h-11 shrink-0 rounded-full bg-copper px-4 text-sm font-medium text-bg"
+                          : "h-11 shrink-0 rounded-full border border-line bg-surface px-4 text-sm"
+                      }
+                      title={micLabels[item.id] + " · " + item.hint}
+                      onClick={() => setMic(item.id)}
+                    >
+                      {item.name}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="mt-4">
+                <Slider
+                  label="ความลึก 2D ถึง 3D"
+                  value={depth}
+                  min={0}
+                  max={100}
+                  onChange={(value) => setDepth(value / 100)}
+                />
+              </div>
+            </section>
+
+            <section className="studio-sessions min-w-0">
+              <div className="mb-3 flex items-baseline justify-between gap-3">
+                <h2 className="text-lg font-medium">เล่นเอง</h2>
+                <p className="text-sm text-muted">{sessionId ? "กำลังเดินเองรอบหู" : "มือว่างได้"}</p>
+              </div>
+              <div className="chip-row w-full min-w-0">
+                {SESSIONS.map((session) => {
+                  const on = sessionId === session.id;
+                  return (
+                    <button
+                      key={session.id}
+                      type="button"
+                      aria-pressed={on}
+                      className={
+                        on
+                          ? "h-11 shrink-0 rounded-full bg-copper px-4 text-sm font-medium text-bg"
+                          : "h-11 shrink-0 rounded-full border border-line bg-surface px-4 text-sm"
+                      }
+                      onClick={() => {
+                        player.unlock();
+                        setRitual(null);
+                        setAuto(false);
+                        setSessionId(on ? null : session.id);
+                      }}
+                    >
+                      {on ? <Pause size={14} className="mr-1 inline" aria-hidden="true" /> : null}
+                      {session.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
           </div>
-          <div className="chip-row w-full min-w-0 pb-1" role="listbox" aria-label="เลือกเครื่องมือ">
-            {TRIGGERS.map((item) => {
-              const on = item.id === triggerId;
-              const Icon = item.icon;
-              return (
+
+          <div className="studio-column studio-library">
+            <section className="studio-tools min-w-0">
+              <div className="mb-3 flex items-baseline justify-between">
+                <h2 className="text-lg font-medium">เครื่องมือ</h2>
                 <button
-                  key={item.id}
-                  type="button"
-                  role="option"
-                  aria-selected={on}
-                  className={
-                    on
-                      ? "flex h-16 w-20 shrink-0 flex-col items-center justify-center gap-1 rounded-xl bg-copper text-bg"
-                      : "flex h-16 w-20 shrink-0 flex-col items-center justify-center gap-1 rounded-xl border border-line bg-surface text-fg"
-                  }
-                  onClick={() => choose(item.id)}
+                  className="star-filter"
+                  aria-pressed={onlyStars}
+                  onClick={() => setOnlyStars(!onlyStars)}
                 >
-                  <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
-                  <span className="text-sm">{item.short}</span>
+                  <Star size={14} fill={onlyStars ? "currentColor" : "none"} />
+                  {onlyStars ? "ดูทั้งหมด" : "โปรด"} · {favorites.length}
                 </button>
-              );
-            })}
-          </div>
-        </section>
+              </div>
+              {onlyStars && !favorites.length && (
+                <p className="text-sm text-muted">แตะดาวบนเวทีเพื่อเก็บเครื่องมือที่ชอบ</p>
+              )}
+              <div className="chip-row w-full min-w-0 pb-1" role="listbox" aria-label="เลือกเครื่องมือ">
+                {visibleTools.map((item) => {
+                  const on = item.id === triggerId;
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="option"
+                      title={item.name}
+                      data-starred={favorites.includes(item.id)}
+                      aria-label={item.name}
+                      aria-selected={on}
+                      className={
+                        on
+                          ? "flex h-16 w-20 shrink-0 flex-col items-center justify-center gap-1 rounded-xl bg-copper text-bg"
+                          : "flex h-16 w-20 shrink-0 flex-col items-center justify-center gap-1 rounded-xl border border-line bg-surface text-fg"
+                      }
+                      onClick={() => choose(item.id)}
+                    >
+                      <Icon size={18} strokeWidth={1.75} aria-hidden="true" />
+                      <span className="text-sm">{item.short}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
 
-        <section className="rounded-xl border border-line bg-surface p-4">
-          <h2 className="text-lg font-medium">มิกซ์</h2>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2">
-            <Slider label="ความดัง" value={volume} min={8} max={100} onChange={(value) => setVolume(value / 100)} />
-            <Slider label="กว้างหูซ้ายขวา" value={width} min={0} max={100} onChange={(value) => setWidth(value / 100)} />
-            <Slider label="ห้อง" value={room} min={0} max={100} onChange={(value) => setRoom(value / 100)} />
-            <Slider label="นุ่ม" value={soft} min={0} max={100} onChange={(value) => setSoft(value / 100)} />
-          </div>
-        </section>
+            <section className="studio-steps rounded-xl border border-line bg-surface p-4">
+              <div className="flex items-baseline justify-between gap-3">
+                <h2 className="text-lg font-medium">สเตปแคะหู</h2>
+                <p className="text-sm text-muted">
+                  {ritual === null ? `${EAR_STEPS.length} แบบ` : "กำลังทำ"}
+                </p>
+              </div>
+              <div className="mt-3 grid grid-cols-3 gap-2">
+                {EAR_STEPS.map((item, index) => {
+                  const on = ritual === index;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      aria-pressed={on}
+                      className={
+                        on
+                          ? "h-11 rounded-lg bg-copper text-sm font-medium text-bg"
+                          : "h-11 rounded-lg border border-line bg-bg text-sm"
+                      }
+                      onClick={() => {
+                        player.unlock();
+                        setSessionId(null);
+                        setAuto(false);
+                        if (on) setRitual(null);
+                        else {
+                          setRitual(index);
+                          setTriggerId(item.tool);
+                          player.setTrigger(item.tool);
+                        }
+                      }}
+                    >
+                      {index + 1}. {item.name}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  aria-pressed={earSide < 0}
+                  className={
+                    earSide < 0
+                      ? "h-11 rounded-full bg-copper text-sm text-bg"
+                      : "h-11 rounded-full border border-line text-sm"
+                  }
+                  onClick={() => setEarSide(-1)}
+                >
+                  หูซ้าย
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={earSide > 0}
+                  className={
+                    earSide > 0
+                      ? "h-11 rounded-full bg-copper text-sm text-bg"
+                      : "h-11 rounded-full border border-line text-sm"
+                  }
+                  onClick={() => setEarSide(1)}
+                >
+                  หูขวา
+                </button>
+              </div>
+            </section>
 
-        <section className="rounded-xl border border-line bg-surface p-4">
-          <h2 className="text-lg font-medium">ธรรมชาติ</h2>
-          <p className="mt-1 text-sm text-muted">ฝนและฟ้าร้องอยู่ด้านหน้าแบบ 2D ไม่หมุนตามเครื่องมือ</p>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2">
-            {AMBIENCE.map((item) => (
-              <Slider
-                key={item.id}
-                label={item.name}
-                value={amb[item.id] ?? 0}
-                min={0}
-                max={100}
-                onChange={(value) => {
-                  const level = value / 100;
-                  setAmb((prev) => ({ ...prev, [item.id]: level }));
-                  player.setAmbience(item.id, level);
-                }}
-              />
-            ))}
+            <section className="studio-picks min-w-0">
+              <div className="mb-3 flex items-baseline justify-between gap-3">
+                <h2 className="text-lg font-medium">ลากแคะเอง</h2>
+                <p className="text-sm text-muted">เลือกแบบ แล้วลากบนเวที</p>
+              </div>
+              <div className="chip-row w-full min-w-0">
+                {EAR_PICKS.map((id) => {
+                  const item = TRIGGER_BY_ID[id];
+                  if (!item) return null;
+                  const on = triggerId === id && ritual === null;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={on}
+                      className={
+                        on
+                          ? "h-11 shrink-0 rounded-full bg-copper px-4 text-sm font-medium text-bg"
+                          : "h-11 shrink-0 rounded-full border border-line bg-surface px-4 text-sm"
+                      }
+                      onClick={() => choose(id)}
+                    >
+                      {item.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
           </div>
-        </section>
+
+          <div className="studio-column studio-mixer">
+            <section className="studio-mix rounded-xl border border-line bg-surface p-4">
+              <h2 className="text-lg font-medium">มิกซ์</h2>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <Slider
+                  label="ความดัง"
+                  value={volume}
+                  min={8}
+                  max={100}
+                  onChange={(value) => setVolume(value / 100)}
+                />
+                <Slider
+                  label="กว้างหูซ้ายขวา"
+                  value={width}
+                  min={0}
+                  max={100}
+                  onChange={(value) => setWidth(value / 100)}
+                />
+                <Slider
+                  label="ห้อง"
+                  value={room}
+                  min={0}
+                  max={100}
+                  onChange={(value) => setRoom(value / 100)}
+                />
+                <Slider
+                  label="นุ่ม"
+                  value={soft}
+                  min={0}
+                  max={100}
+                  onChange={(value) => setSoft(value / 100)}
+                />
+              </div>
+            </section>
+
+            <section className="studio-layers rounded-xl border border-line bg-surface p-4">
+              <h2 className="text-lg font-medium">สองชั้น</h2>
+              <p className="mt-1 text-sm text-muted">ชั้นมืออยู่ใกล้หู ชั้นรองปูด้านหลัง ธรรมชาติอยู่กลางแบบ 2D</p>
+              <div className="mt-3 grid gap-3">
+                <Slider
+                  label="ชั้นมือ"
+                  value={fore}
+                  min={0}
+                  max={100}
+                  onChange={(value) => setFore(value / 100)}
+                />
+                <Slider
+                  label="ชั้นรอง"
+                  value={washVol}
+                  min={0}
+                  max={100}
+                  onChange={(value) => {
+                    const level = value / 100;
+                    setWashVol(level);
+                    if (level < 0.02) setWashId(null);
+                    else if (!washId) setWashId("cotton");
+                  }}
+                />
+              </div>
+              <div className="chip-row mt-3 w-full min-w-0">
+                <button
+                  type="button"
+                  aria-pressed={washId === null}
+                  className={
+                    washId === null
+                      ? "h-11 shrink-0 rounded-full bg-copper px-4 text-sm font-medium text-bg"
+                      : "h-11 shrink-0 rounded-full border border-line bg-bg px-4 text-sm"
+                  }
+                  onClick={() => setWashId(null)}
+                >
+                  ไม่มี
+                </button>
+                {["cotton", "brush", "whisper", "crinkle", "leather"].map((id) => {
+                  const item = TRIGGER_BY_ID[id];
+                  const on = washId === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={on}
+                      className={
+                        on
+                          ? "h-11 shrink-0 rounded-full bg-copper px-4 text-sm font-medium text-bg"
+                          : "h-11 shrink-0 rounded-full border border-line bg-bg px-4 text-sm"
+                      }
+                      onClick={() => {
+                        setWashId(id);
+                        if (washVol < 0.08) setWashVol(0.28);
+                      }}
+                    >
+                      {item?.short ?? id}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            <section className="studio-nature rounded-xl border border-line bg-surface p-4">
+              <h2 className="text-lg font-medium">ธรรมชาติ</h2>
+              <p className="mt-1 text-sm text-muted">ฝนและฟ้าร้องอยู่ด้านหน้าแบบ 2D ไม่หมุนตามเครื่องมือ</p>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                {AMBIENCE.map((item) => (
+                  <Slider
+                    key={item.id}
+                    label={item.name}
+                    value={amb[item.id] ?? 0}
+                    min={0}
+                    max={100}
+                    onChange={(value) => {
+                      const level = value / 100;
+                      setAmb((prev) => ({ ...prev, [item.id]: level }));
+                      player.setAmbience(item.id, level);
+                    }}
+                  />
+                ))}
+              </div>
+            </section>
+          </div>
+        </div>
 
         <p className="text-sm text-muted">
-          ใส่หูฟัง โหมด 3D ตามนิ้ว 8D หมุนรอบหัว 12D เพิ่มสูงต่ำและใกล้ไกล วงทองแดงบนเวทีคือตำแหน่งเสียงตอนหมุน อัดได้ 90 วินาทีแล้วดาวน์โหลดฟังซ้ำ
+          ใส่หูฟัง โหมด 3D ตามนิ้ว 8D หมุนรอบหัว 12D เพิ่มสูงต่ำและใกล้ไกล วงทองแดงบนเวทีคือตำแหน่งเสียงตอนหมุน อัดได้
+          90 วินาทีแล้วดาวน์โหลดฟังซ้ำ
           {timerMin ? ` นาฬิกา ${timerMin} นาที จะค่อยๆ หายไปตอนท้าย` : ""}
           {winding ? " กำลังค่อยๆ เบาลง" : ""}
         </p>

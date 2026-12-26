@@ -1,6 +1,9 @@
 import { useEffect, useRef, type PointerEvent } from "react";
 import { player } from "@/lib/asmr/play/engine";
 
+import { MicArt, micLabels } from "./mic-art";
+import type { TriggerDef, MicId } from "@/lib/asmr/play/catalog";
+
 type Ripple = { u: number; v: number; born: number };
 
 const W = 360;
@@ -9,24 +12,29 @@ const CX = 180;
 const CY = 128;
 
 function fromEvent(svg: SVGSVGElement, event: PointerEvent) {
-  const rect = svg.getBoundingClientRect();
-  const x = ((event.clientX - rect.left) / rect.width) * W;
-  const y = ((event.clientY - rect.top) / rect.height) * H;
+  const transform = svg.getScreenCTM();
+  if (!transform) return null;
+  const { x, y } = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse());
   return { x, y, u: (x - CX) / 108, v: (y - CY) / 108 };
 }
 
 export function StageView({
+  mic,
   label,
+  tool,
   onGesture,
 }: {
+  mic: MicId;
   label: string;
+  tool: TriggerDef;
   onGesture: (kind: "down" | "move") => void;
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
   const leftRef = useRef<SVGEllipseElement>(null);
   const rightRef = useRef<SVGEllipseElement>(null);
   const ripplesRef = useRef<SVGGElement>(null);
-  const dotRef = useRef<SVGCircleElement>(null);
+  const dotRef = useRef<SVGGElement>(null);
+  const Icon = tool.icon;
   const orbitRef = useRef<SVGCircleElement>(null);
   const ripples = useRef<Ripple[]>([]);
   const last = useRef({ u: 0, v: 0, t: 0 });
@@ -39,6 +47,9 @@ export function StageView({
     const draw = () => {
       frame = requestAnimationFrame(draw);
       const now = performance.now();
+      player.readLevels?.(player.ears);
+      leftRef.current?.setAttribute("rx", String(18 + player.ears.left * 6));
+      rightRef.current?.setAttribute("rx", String(18 + player.ears.right * 6));
       leftRef.current?.setAttribute("opacity", (0.28 + player.ears.left * 0.85).toFixed(3));
       rightRef.current?.setAttribute("opacity", (0.28 + player.ears.right * 0.85).toFixed(3));
       if (orbitRef.current) {
@@ -75,13 +86,18 @@ export function StageView({
     const svg = svgRef.current;
     if (!svg) return null;
     const point = fromEvent(svg, event);
+    if (!point) return null;
     const now = performance.now();
     const dt = Math.max(8, now - last.current.t);
     const speed = Math.hypot(point.u - last.current.u, point.v - last.current.v) / (dt / 16);
     last.current = { u: point.u, v: point.v, t: now };
     if (dotRef.current) {
-      dotRef.current.setAttribute("cx", point.x.toFixed(1));
-      dotRef.current.setAttribute("cy", point.y.toFixed(1));
+      dotRef.current.setAttribute("transform", "translate(" + point.x + " " + point.y + ")");
+      const icon = dotRef.current.lastElementChild;
+      icon?.setAttribute(
+        "transform",
+        "translate(" + (point.x > W - 38 ? -26 : 8) + " " + (point.y < 30 ? 6 : -24) + ")",
+      );
       dotRef.current.setAttribute("opacity", "1");
     }
     return { ...point, speed };
@@ -93,7 +109,10 @@ export function StageView({
       viewBox={`0 0 ${W} ${H}`}
       className="h-64 w-full touch-none select-none sm:h-72"
       role="application"
-      aria-label={label}
+      aria-label={micLabels[mic] + " · " + label}
+      onPointerLeave={() => {
+        if (!active.current) dotRef.current?.setAttribute("opacity", "0");
+      }}
       onPointerDown={(event) => {
         const point = read(event);
         if (!point) return;
@@ -101,7 +120,7 @@ export function StageView({
         active.current = true;
         ripples.current.push({ u: point.u, v: point.v, born: performance.now() });
         gestureRef.current("down");
-        player.press(point.u, point.v);
+        player.press(point.u, point.v, event.pointerType === "pen" ? event.pressure : 0.5);
       }}
       onPointerMove={(event) => {
         const point = read(event);
@@ -109,13 +128,21 @@ export function StageView({
         const buttons = active.current || (event.buttons & 1) === 1;
         if (!buttons && point.speed < 0.01) return;
         if (buttons || point.speed > 0.02) gestureRef.current("move");
-        player.move(point.u, point.v, point.speed, buttons);
+        player.move(
+          point.u,
+          point.v,
+          point.speed,
+          buttons,
+          event.pointerType === "pen" ? event.pressure : undefined,
+        );
       }}
-      onPointerUp={() => {
+      onPointerUp={(event) => {
+        if (event.pointerType !== "mouse") dotRef.current?.setAttribute("opacity", "0");
         active.current = false;
         player.up();
       }}
       onPointerCancel={() => {
+        dotRef.current?.setAttribute("opacity", "0");
         active.current = false;
         player.up();
       }}
@@ -127,26 +154,80 @@ export function StageView({
         </radialGradient>
       </defs>
       <rect width={W} height={H} rx="28" fill="url(#table)" />
-      <ellipse cx={CX} cy="210" rx="120" ry="16" fill="var(--color-bg)" opacity="0.45" />
-      <circle cx={CX} cy={CY} r="58" fill="none" stroke="var(--color-line)" strokeWidth="1.5" />
-      <circle cx={CX} cy={CY} r="34" fill="var(--color-bg)" stroke="var(--color-fg)" strokeOpacity="0.35" />
-      <ellipse ref={leftRef} cx="108" cy={CY} rx="18" ry="30" fill="var(--color-copper)" opacity="0.28" />
-      <ellipse cx="108" cy={CY} rx="11" ry="20" fill="none" stroke="var(--color-fg)" strokeOpacity="0.7" />
-      <ellipse ref={rightRef} cx="252" cy={CY} rx="18" ry="30" fill="var(--color-copper)" opacity="0.28" />
-      <ellipse cx="252" cy={CY} rx="11" ry="20" fill="none" stroke="var(--color-fg)" strokeOpacity="0.7" />
-      <circle cx={CX} cy={CY} r="7" fill="var(--color-copper)" />
-      <text x="108" y="214" textAnchor="middle" fill="var(--color-muted)" fontSize="13" fontFamily="Sarabun, sans-serif">
+      <ellipse cx={CX} cy="193" rx="96" ry="10" fill="var(--color-bg)" opacity="0.48" />
+      <MicArt mic={mic} />
+      {[108, 252].map((x, i) => (
+        <g key={x} pointerEvents="none">
+          <ellipse
+            ref={i === 0 ? leftRef : rightRef}
+            cx={x}
+            cy={CY}
+            rx="18"
+            ry="30"
+            fill="var(--color-copper)"
+            fillOpacity=".22"
+            stroke="var(--color-copper)"
+            strokeWidth="1.1"
+            opacity=".28"
+          />
+          {!["ku100", "threedio", "canal", "silicone"].includes(mic) && (
+            <g>
+              <circle cx={x} cy={CY} r="10" fill="#1b1714" stroke="#997356" strokeWidth=".65" />
+              <text x={x} y={CY + 3.5} fill="var(--color-copper)" textAnchor="middle" fontSize="10">
+                {i === 0 ? "L" : "R"}
+              </text>
+            </g>
+          )}
+        </g>
+      ))}
+      <text
+        x="108"
+        y="222"
+        textAnchor="middle"
+        fill="var(--color-muted)"
+        fontSize="13"
+        fontFamily="Sarabun, sans-serif"
+      >
         ซ้าย
       </text>
-      <text x="252" y="214" textAnchor="middle" fill="var(--color-muted)" fontSize="13" fontFamily="Sarabun, sans-serif">
+      <text
+        x="252"
+        y="222"
+        textAnchor="middle"
+        fill="var(--color-muted)"
+        fontSize="13"
+        fontFamily="Sarabun, sans-serif"
+      >
         ขวา
       </text>
-      <text x={CX} y="28" textAnchor="middle" fill="var(--color-muted)" fontSize="12" fontFamily="Sarabun, sans-serif">
-        ไมค์หุ่น
+      <text
+        x={CX}
+        y="28"
+        textAnchor="middle"
+        fill="var(--color-muted)"
+        fontSize="12"
+        fontFamily="Sarabun, sans-serif"
+      >
+        {micLabels[mic]}
       </text>
       <g ref={ripplesRef} />
-      <circle ref={orbitRef} cx={CX} cy={CY} r="7" fill="none" stroke="var(--color-copper)" strokeWidth="2" opacity="0" />
-      <circle ref={dotRef} cx={CX} cy={CY} r="5" fill="var(--color-fg)" opacity="0" />
+      <circle
+        ref={orbitRef}
+        cx={CX}
+        cy={CY}
+        r="7"
+        fill="none"
+        stroke="var(--color-copper)"
+        strokeWidth="2"
+        opacity="0"
+      />
+      <g ref={dotRef} opacity="0" pointerEvents="none">
+        <circle r="3.5" fill="var(--color-fg)" />
+        <g>
+          <circle cx="9" cy="9" r="11" fill="var(--color-copper)" />
+          <Icon x="2.5" y="2.5" size={13} color="var(--color-bg)" />
+        </g>
+      </g>
     </svg>
   );
 }

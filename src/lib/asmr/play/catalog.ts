@@ -123,7 +123,7 @@ export const SPACES: { id: SpaceMode; name: string; hint: string }[] = [
   { id: "12d", name: "12D", hint: "หมุน สูงต่ำ และใกล้ไกลพร้อมกัน" },
 ];
 
-export type MicId = "ku100" | "threedio" | "tascam" | "yeti" | "stereo";
+export type MicId = "ku100" | "threedio" | "tascam" | "yeti" | "stereo" | "silicone" | "canal" | "xy" | "ortf" | "ms" | "ribbon" | "tube" | "dynamic" | "shotgun" | "boundary";
 
 export const MICS: {
   id: MicId;
@@ -145,6 +145,16 @@ export const MICS: {
   { id: "tascam", name: "Tascam", hint: "DR-05X อุ่นดิบแบบเครื่องบันทึกพกพา", low: 2.4, lowF: 200, high: -4.5, highF: 7200, peak: 1.6, peakF: 1300, width: 0.78, prox: 0.9, gain: 1.05, hrtf: true },
   { id: "yeti", name: "Yeti", hint: "Blue Yeti ทุ้มใกล้ ไมค์คอนเดนเซอร์", low: 5.2, lowF: 140, high: -1.2, highF: 6500, peak: 2, peakF: 2400, width: 0.66, prox: 1.45, gain: 1.02, hrtf: true },
   { id: "stereo", name: "2D", hint: "สเตอริโอแบน ไม่จำลองศีรษะ ใช้ปูพื้น", low: 0, lowF: 180, high: 0, highF: 8000, peak: 0, peakF: 2000, width: 0.85, prox: 0.15, gain: 1, hrtf: false },
+  {"id":"silicone","name":"Soft Ear","hint":"ใบหูนุ่ม ลดเสียงเสียดแหลม เหมาะกับสำลี","low":2,"lowF":210,"high":-3,"highF":4900,"peak":1.8,"peakF":1700,"width":1.16,"prox":1.35,"gain":0.98,"hrtf":true},
+  {"id":"canal","name":"In-Ear","hint":"เน้นเสียงสัมผัสใกล้หูและรายละเอียดการแคะ","low":-1,"lowF":190,"high":1.6,"highF":6600,"peak":3,"peakF":2800,"width":1.32,"prox":1.25,"gain":0.88,"hrtf":true},
+  {"id":"xy","name":"X/Y","hint":"ภาพเสียงตรงกลางชัด เหมาะกับเสียงเคาะ","low":-0.5,"lowF":130,"high":1.8,"highF":7800,"peak":1.1,"peakF":2300,"width":0.76,"prox":0.65,"gain":1,"hrtf":true},
+  {"id":"ortf","name":"ORTF","hint":"สเตอริโอกว้าง แยกเสียงซ้ายขวาได้ชัด","low":0.6,"lowF":145,"high":1.6,"highF":8800,"peak":-1,"peakF":1400,"width":1.4,"prox":0.6,"gain":0.99,"hrtf":true},
+  {"id":"ms","name":"M/S","hint":"เสียงกลางเด่น เก็บรายละเอียดด้านข้าง","low":1,"lowF":180,"high":0.3,"highF":6000,"peak":1.8,"peakF":1150,"width":0.94,"prox":0.78,"gain":0.99,"hrtf":true},
+  {"id":"ribbon","name":"Ribbon","hint":"โทนเรียบนุ่ม ลดความคมของแก้วและโลหะ","low":2.8,"lowF":240,"high":-5.6,"highF":4600,"peak":-1.5,"peakF":2800,"width":0.87,"prox":1.24,"gain":1,"hrtf":true},
+  {"id":"tube","name":"Tube","hint":"เสียงอุ่น มีเนื้อ เหมาะกับลมหายใจ","low":3.1,"lowF":270,"high":-1.1,"highF":7000,"peak":1.9,"peakF":760,"width":0.88,"prox":1.1,"gain":0.93,"hrtf":true},
+  {"id":"dynamic","name":"Dynamic","hint":"เสียงหนาใกล้ตัว ลดเสียงฟุ้งปลายแหลม","low":4.4,"lowF":135,"high":-4,"highF":5100,"peak":2.3,"peakF":1900,"width":0.52,"prox":1.6,"gain":0.9,"hrtf":true},
+  {"id":"shotgun","name":"Shotgun","hint":"เน้นเสียงตรงหน้า ลดเสียงด้านข้างและด้านหลัง","low":-3.5,"lowF":240,"high":1.5,"highF":6100,"peak":2.8,"peakF":3700,"width":0.48,"prox":0.5,"gain":0.96,"hrtf":true},
+  {"id":"boundary","name":"Table","hint":"เน้นแรงกระทบและเสียงบนพื้นโต๊ะ","low":3.2,"lowF":190,"high":-1.4,"highF":7300,"peak":2.8,"peakF":490,"width":1.12,"prox":0.53,"gain":0.94,"hrtf":true},
 ];
 
 export const MIC_BY_ID = Object.fromEntries(MICS.map((item) => [item.id, item])) as Record<MicId, (typeof MICS)[number]>;

@@ -1,0 +1,7 @@
+CC0 1.0 sound effects from Freesound. Trimmed, filtered and converted to mono for Auris.
+wood0    AidanSounds   https://freesound.org/people/AidanSounds/sounds/704935/
+wood1–3  arseniiv      https://freesound.org/people/arseniiv/sounds/327817/
+glass0–3 ROBAMOS       https://freesound.org/people/ROBAMOS/sounds/339002/
+brush    salemaudio    https://freesound.org/people/salemaudio/sounds/803595/
+breath   therisingorder https://freesound.org/people/therisingorder/sounds/265040/
+https://creativecommons.org/publicdomain/zero/1.0/
