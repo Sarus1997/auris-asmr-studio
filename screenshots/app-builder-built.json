@@ -1,0 +1,36 @@
+{
+  "url": "http://127.0.0.1:8081/",
+  "viewports": {
+    "desktop": {
+      "width": 1280,
+      "height": 800,
+      "status": 200,
+      "title": "Auris — สตูดิโอ ASMR",
+      "hasCanvas": false,
+      "bodyTextLen": 1267,
+      "bodyTextHash": "414e57a860e12e118cd2ed2db49ce90f425bd64c14752491a36cacd494370a82",
+      "bodyTextPrefix": "Auris สตูดิโอ ASMR อัด จับเวลา ซ้าย ขวา ไมค์หุ่น เคาะไม้ แตะไม้ก",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/app-builder-built.png"
+    },
+    "mobile": {
+      "width": 390,
+      "height": 844,
+      "status": 200,
+      "title": "Auris — สตูดิโอ ASMR",
+      "hasCanvas": false,
+      "bodyTextLen": 1267,
+      "bodyTextHash": "414e57a860e12e118cd2ed2db49ce90f425bd64c14752491a36cacd494370a82",
+      "bodyTextPrefix": "Auris สตูดิโอ ASMR อัด จับเวลา ซ้าย ขวา ไมค์หุ่น เคาะไม้ แตะไม้ก",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/app-builder-built-mobile.png"
+    }
+  },
+  "brandWarnings": [],
+  "authWarnings": [],
+  "verdictFile": "/workspace/screenshots/app-builder-built.json"
+}
