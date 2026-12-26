@@ -187,12 +187,31 @@ export const EAR_STEPS: { id: string; name: string; tool: string; hint: string; 
 export const AMBIENCE = [
   { id: "drizzle", name: "ฝนปรอย" },
   { id: "rain", name: "ฝนหนัก" },
-  { id: "wind", name: "ลมพายุ" },
+  { id: "wind", name: "ลมพัดใบไม้" },
   { id: "thunder", name: "ฟ้าร้อง" },
   { id: "ocean", name: "คลื่น" },
-  { id: "forest", name: "ป่า" },
-  { id: "night", name: "จักจั่น" },
+  { id: "forest", name: "นกยามเช้า" },
+  { id: "night", name: "กบและจิ้งหรีด" },
   { id: "stream", name: "ลำธาร" },
   { id: "fire", name: "กองไฟ" },
   { id: "fan", name: "พัดลม" },
+  { id: "roof", name: "ฝนบนหลังคา" },
+  { id: "window", name: "ฝนนอกหน้าต่าง" },
+  { id: "leaves", name: "ฝนบนใบไม้" },
+  { id: "tent", name: "ฝนบนเต็นท์" },
+  { id: "waves", name: "คลื่นชายฝั่ง" },
+  { id: "crickets", name: "จิ้งหรีด" },
+  { id: "chime", name: "กระดิ่งลม" },
+] as const;
+
+export type AmbienceId=(typeof AMBIENCE)[number]["id"];
+export const SCENES: {name:string;levels:Partial<Record<AmbienceId,number>>}[]=[
+  {name:"แคมป์กลางฝน",levels:{tent:0.62,wind:0.18,thunder:0.22}},
+  {name:"ห้องนอน",levels:{window:0.54,fan:0.17}},
+  {name:"ป่ายามเช้า",levels:{forest:0.48,stream:0.32,wind:0.19}},
+  {name:"ป่ายามค่ำ",levels:{night:0.44,crickets:0.2,wind:0.12}},
+  {name:"ริมทะเล",levels:{ocean:0.43,waves:0.3,wind:0.1}},
+  {name:"ข้างกองไฟ",levels:{fire:0.56,roof:0.27}},
+  {name:"พายุฝน",levels:{rain:0.5,thunder:0.42,leaves:0.22}},
+  {name:"สวนญี่ปุ่น",levels:{stream:0.46,forest:0.24,chime:0.16}},
 ];

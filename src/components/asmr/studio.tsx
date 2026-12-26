@@ -14,6 +14,7 @@ import { micLabels } from "./mic-art";
 import { StageView } from "@/components/asmr/stage-view";
 import {
   AMBIENCE,
+  SCENES,
   EAR_PICKS,
   EAR_STEPS,
   MICS,
@@ -26,8 +27,6 @@ import {
   type SpaceMode,
 } from "@/lib/asmr/play/catalog";
 import { player } from "@/lib/asmr/play/engine";
-
-import { preloadFoley } from "@/lib/asmr/play/hybrid";
 
 const KEY = "auris-stage-v3";
 const TIMERS = [15, 30, 45, 60];
@@ -108,6 +107,22 @@ export function Studio() {
   const [washVol, setWashVol] = useState(0.28);
   const [auto, setAuto] = useState(false);
   const [amb, setAmb] = useState<Record<string, number>>(saved.amb);
+  const [states, setStates] = useState<Record<string, string | undefined>>({});
+  useEffect(() => {
+    player.onNature = (id, status) => setStates((prior) => ({ ...prior, [id]: status }));
+    return () => {
+      player.onNature = undefined;
+    };
+  }, []);
+  function applyScene(levels: Partial<Record<string, number>>) {
+    const next = blankAmb();
+    for (const item of AMBIENCE) next[item.id] = levels[item.id] ?? 0;
+    setAmb(next);
+    player.queueAmbience(next);
+    for (const item of AMBIENCE) player.setAmbience(item.id, next[item.id]);
+  }
+  const pending = AMBIENCE.filter((item) => states[item.id] === "loading");
+  const failed = AMBIENCE.filter((item) => states[item.id] === "error");
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [ritual, setRitual] = useState<number | null>(null);
   const [earSide, setEarSide] = useState<-1 | 1>(-1);
@@ -144,7 +159,6 @@ export function Studio() {
   }
 
   useEffect(() => {
-    preloadFoley();
     const data = load(true);
     restore(data);
     player.queueAmbience(data.amb);
@@ -642,7 +656,7 @@ export function Studio() {
                   restore(p);
                   setWashId(p.washId);
                   setWashVol(p.washVol);
-                  for (const item of AMBIENCE) player.setAmbience(item.id, p.amb[item.id] ?? 0);
+                  applyScene(p.amb);
                   library.current?.close();
                 }}
               >
@@ -1104,8 +1118,47 @@ export function Studio() {
             </section>
 
             <section className="studio-nature rounded-xl border border-line bg-surface p-4">
-              <h2 className="text-lg font-medium">ธรรมชาติ</h2>
-              <p className="mt-1 text-sm text-muted">ฝนและฟ้าร้องอยู่ด้านหน้าแบบ 2D ไม่หมุนตามเครื่องมือ</p>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-lg font-medium">ธรรมชาติ</h2>
+                <button
+                  className="rounded-full border border-line px-3 py-2 text-sm text-muted disabled:opacity-50"
+                  disabled={!Object.values(amb).some(Boolean)}
+                  onClick={() => applyScene({})}
+                >
+                  ปิดเสียงธรรมชาติ
+                </button>
+              </div>
+              <div className="mt-3 grid grid-cols-2 gap-2" aria-label="บรรยากาศสำเร็จรูป">
+                {SCENES.map((scene) => {
+                  const on = AMBIENCE.every(
+                    (item) => (amb[item.id] ?? 0) === (scene.levels[item.id] ?? 0),
+                  );
+                  return (
+                    <button
+                      key={scene.name}
+                      aria-pressed={on}
+                      className="min-h-10 rounded-md border border-line bg-bg px-1 text-sm aria-pressed:border-copper aria-pressed:bg-copper aria-pressed:text-bg"
+                      onClick={() => applyScene(scene.levels)}
+                    >
+                      {scene.name}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="mt-3 text-sm text-muted" role="status">
+                {pending.length
+                  ? "กำลังโหลด " + pending.map((i) => i.name).join(" · ")
+                  : "เลือกบรรยากาศแล้วปรับเสียงแต่ละชั้นได้"}
+                {failed.map((item) => (
+                  <button
+                    key={item.id}
+                    className="block py-2 text-copper"
+                    onClick={() => player.setAmbience(item.id, amb[item.id] ?? 0)}
+                  >
+                    โหลด{item.name}ไม่ได้ · ลองใหม่
+                  </button>
+                ))}
+              </div>
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
                 {AMBIENCE.map((item) => (
                   <Slider

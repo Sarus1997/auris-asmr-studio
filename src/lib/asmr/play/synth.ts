@@ -124,15 +124,18 @@ function onePole(sr: number, seconds: number, cut: number, lowpass: boolean) {
   })());
 }
 
-export function buildBanks(ctx: AudioContext): Map<string, Bank> {
+export function buildBank(ctx: AudioContext, wanted: string): Bank {
   const sr = ctx.sampleRate;
   const banks = new Map<string, Bank>();
   const shots = (id: string, count: number, make: () => Float32Array, loop: AudioBuffer | null = null) => {
+    if(id!==wanted)return;
     const list: AudioBuffer[] = [];
     for (let i = 0; i < count; i++) list.push(buf(ctx, make()));
     banks.set(id, { shots: list, loop });
   };
-  const loopOnly = (id: string, data: Float32Array) => {
+  const loopOnly = (id: string, make: () => Float32Array) => {
+    if(id!==wanted)return;
+    const data=make();
     banks.set(id, { shots: [], loop: buf(ctx, data) });
   };
 
@@ -288,9 +291,9 @@ export function buildBanks(ctx: AudioContext): Map<string, Bank> {
     }),
   );
 
-  loopOnly("brush", onePole(sr, 2.2, 2400, true));
-  loopOnly("cotton", onePole(sr, 2.2, 5200, false));
-  loopOnly("crinkle", (() => {
+  loopOnly("brush", () => onePole(sr, 2.2, 2400, true));
+  loopOnly("cotton", () => onePole(sr, 2.2, 5200, false));
+  loopOnly("crinkle", () => (() => {
     const n = Math.floor(sr * 2.2);
     const out = new Float32Array(n);
     let next = 0;
@@ -304,8 +307,8 @@ export function buildBanks(ctx: AudioContext): Map<string, Bank> {
     }
     return finish(loopify(out, sr), 0.82);
   })());
-  loopOnly("scratch", onePole(sr, 2.2, 1600, true));
-  loopOnly("sand", (() => {
+  loopOnly("scratch", () => onePole(sr, 2.2, 1600, true));
+  loopOnly("sand", () => (() => {
     const n = Math.floor(sr * 2.2);
     const out = new Float32Array(n);
     let next = 0;
@@ -323,9 +326,9 @@ export function buildBanks(ctx: AudioContext): Map<string, Bank> {
     }
     return finish(loopify(out, sr), 0.8);
   })());
-  loopOnly("paper", onePole(sr, 2.0, 3400, false));
-  loopOnly("pencil", onePole(sr, 2.0, 4200, false));
-  loopOnly("foam", (() => {
+  loopOnly("paper", () => onePole(sr, 2.0, 3400, false));
+  loopOnly("pencil", () => onePole(sr, 2.0, 4200, false));
+  loopOnly("foam", () => (() => {
     const n = Math.floor(sr * 2.2);
     const out = new Float32Array(n);
     for (let k = 0; k < 90; k++) {
@@ -342,41 +345,24 @@ export function buildBanks(ctx: AudioContext): Map<string, Bank> {
     }
     return finish(loopify(out, sr), 0.75);
   })());
-  loopOnly("slime", onePole(sr, 2.2, 480, true));
-  loopOnly("leather", onePole(sr, 2.2, 900, true));
-  loopOnly("sponge", onePole(sr, 2.2, 600, true));
-  loopOnly("ear", grit(sr, 2.4, 14, 3400));
-  loopOnly("ear-metal", pick(sr, "metal"));
-  loopOnly("ear-wood", pick(sr, "wood"));
-  loopOnly("ear-bamboo", pick(sr, "bamboo"));
-  loopOnly("ear-spoon", pick(sr, "spoon"));
-  loopOnly("ear-swab", pick(sr, "swab"));
-  loopOnly("ear-plastic", pick(sr, "plastic"));
-  loopOnly("ear-loop", pick(sr, "loop"));
-  loopOnly("ear-feather", pick(sr, "feather"));
-  loopOnly("whisper", breath(sr, 3.4, 700, 0.45));
-  loopOnly("breath", breath(sr, 3.6, 1100, 0.9));
-  loopOnly("oil", grit(sr, 2.4, 6, 500));
-  loopOnly("zipper", grit(sr, 1.8, 28, 2400));
-  loopOnly("file", grit(sr, 2.2, 22, 4800));
-  loopOnly("massage", grit(sr, 2.6, 4, 180));
-  loopOnly("rain", fieldRain(sr, true));
-  loopOnly("fire", (() => {
-    const n = Math.floor(sr * 4);
-    const out = new Float32Array(n);
-    let last = 0;
-    for (let i = 0; i < n; i++) {
-      const white = Math.random() * 2 - 1;
-      last = (last + 0.01 * white) / 1.01;
-      out[i] = last * 0.8;
-      if (Math.random() < 0.01) {
-        const len = Math.floor(sr * (0.005 + Math.random() * 0.02));
-        const amp = 0.2 + Math.random() * 0.8;
-        for (let k = 0; k < len && i + k < n; k++) out[i + k] += (Math.random() * 2 - 1) * amp * (1 - k / len);
-      }
-    }
-    return finish(loopify(out, sr), 0.72);
-  })());
+  loopOnly("slime", () => onePole(sr, 2.2, 480, true));
+  loopOnly("leather", () => onePole(sr, 2.2, 900, true));
+  loopOnly("sponge", () => onePole(sr, 2.2, 600, true));
+  loopOnly("ear", () => grit(sr, 2.4, 14, 3400));
+  loopOnly("ear-metal", () => pick(sr, "metal"));
+  loopOnly("ear-wood", () => pick(sr, "wood"));
+  loopOnly("ear-bamboo", () => pick(sr, "bamboo"));
+  loopOnly("ear-spoon", () => pick(sr, "spoon"));
+  loopOnly("ear-swab", () => pick(sr, "swab"));
+  loopOnly("ear-plastic", () => pick(sr, "plastic"));
+  loopOnly("ear-loop", () => pick(sr, "loop"));
+  loopOnly("ear-feather", () => pick(sr, "feather"));
+  loopOnly("whisper", () => breath(sr, 3.4, 700, 0.45));
+  loopOnly("breath", () => breath(sr, 3.6, 1100, 0.9));
+  loopOnly("oil", () => grit(sr, 2.4, 6, 500));
+  loopOnly("zipper", () => grit(sr, 1.8, 28, 2400));
+  loopOnly("file", () => grit(sr, 2.2, 22, 4800));
+  loopOnly("massage", () => grit(sr, 2.6, 4, 180));
   shots("puff", 8, () => {
     const n = Math.floor(sr * 0.35);
     const out = new Float32Array(n);
@@ -426,88 +412,9 @@ export function buildBanks(ctx: AudioContext): Map<string, Bank> {
       modes: [[1800 + Math.random() * 900, 0.35, 0.03]],
     }),
   );
-  loopOnly("ocean", ocean(sr));
-  loopOnly("forest", forest(sr));
-  loopOnly("night", night(sr));
-  loopOnly("stream", stream(sr));
-  loopOnly("drizzle", fieldRain(sr, false));
-  loopOnly("wind", gust(sr));
-  loopOnly("fan", onePole(sr, 3, 380, true));
-  shots("thunder-far", 6, () => rumble(sr, true));
-  shots("thunder-clap", 5, () => rumble(sr, false));
-
-  return banks;
-}
-
-function fieldRain(sr: number, heavy: boolean) {
-  const seconds = heavy ? 8 : 10;
-  const n = Math.floor(sr * seconds);
-  const out = new Float32Array(n);
-  let hiss = 0;
-  const coef = Math.exp((-2 * Math.PI * (heavy ? 1800 : 4200)) / sr);
-  const rate = heavy ? 0.018 : 0.0022;
-  for (let i = 0; i < n; i++) {
-    const white = Math.random() * 2 - 1;
-    hiss = hiss * coef + white * (1 - coef);
-    out[i] = hiss * (heavy ? 0.34 : 0.07);
-    if (Math.random() < rate) {
-      let amp = (heavy ? 0.22 : 0.4) + Math.random() * 0.45;
-      const freq = (heavy ? 500 : 1500) + Math.random() * (heavy ? 1100 : 2200);
-      let phase = 0;
-      const damp = Math.exp(-1 / (sr * (heavy ? 0.018 : 0.01)));
-      for (let k = 0; k < 1400 && i + k < n; k++) {
-        phase += (2 * Math.PI * freq) / sr;
-        out[i + k] += (Math.sin(phase) * 0.45 + (Math.random() * 2 - 1) * 0.25) * amp;
-        amp *= damp;
-      }
-    }
-  }
-  return finish(loopify(out, sr), heavy ? 0.78 : 0.6);
-}
-
-function gust(sr: number) {
-  const seconds = 12;
-  const n = Math.floor(sr * seconds);
-  const out = new Float32Array(n);
-  let low = 0;
-  let air = 0;
-  const lowCoef = Math.exp((-2 * Math.PI * 280) / sr);
-  const airCoef = Math.exp((-2 * Math.PI * 1600) / sr);
-  let env = 0.3;
-  let target = 0.3;
-  for (let i = 0; i < n; i++) {
-    if (i % 5000 === 0) target = 0.12 + Math.random() * 0.88;
-    env += (target - env) * 0.00035;
-    const white = Math.random() * 2 - 1;
-    low = low * lowCoef + white * (1 - lowCoef);
-    air = air * airCoef + white * (1 - airCoef);
-    out[i] = low * env * 0.9 + (white - air) * env * 0.12;
-  }
-  return finish(loopify(out, sr), 0.72);
-}
-
-function rumble(sr: number, far: boolean) {
-  const seconds = far ? 2.8 + Math.random() * 1.4 : 1.5;
-  const n = Math.floor(sr * seconds);
-  const out = new Float32Array(n);
-  let low = 0;
-  const coef = Math.exp((-2 * Math.PI * (far ? 160 : 700)) / sr);
-  const crack = far ? 0 : Math.floor(sr * 0.03);
-  for (let i = 0; i < n; i++) {
-    const t = i / sr;
-    const env = Math.exp(-t / (far ? 1.15 : 0.5)) * (1 - Math.exp(-t / 0.03));
-    const white = Math.random() * 2 - 1;
-    low = low * coef + white * (1 - coef);
-    out[i] = low * env;
-    if (!far && i < crack) out[i] += white * (1 - i / crack);
-  }
-  let phase = 0;
-  const freq = far ? 42 + Math.random() * 18 : 68;
-  for (let i = 0; i < n; i++) {
-    phase += (2 * Math.PI * freq) / sr;
-    out[i] += Math.sin(phase) * Math.exp(-i / sr / (far ? 1.5 : 0.45)) * (far ? 0.6 : 0.28);
-  }
-  return finish(out, 0.9);
+  const bank = banks.get(wanted);
+  if(!bank)throw Error("Unknown sound: "+wanted);
+  return bank;
 }
 
 function pick(sr: number, kind: "metal" | "wood" | "bamboo" | "spoon" | "swab" | "plastic" | "loop" | "feather") {
@@ -595,88 +502,4 @@ function breath(sr: number, seconds: number, cut: number, air: number) {
     out[i] = (white - hp) * env * air + hp * env * (1 - air) * 0.35;
   }
   return finish(loopify(out, sr), 0.78);
-}
-
-function ocean(sr: number) {
-  const seconds = 8;
-  const n = Math.floor(sr * seconds);
-  const out = new Float32Array(n);
-  let low = 0;
-  const coef = Math.exp((-2 * Math.PI * 380) / sr);
-  for (let i = 0; i < n; i++) {
-    const t = i / sr;
-    const swell = 0.28 + 0.72 * Math.max(0, Math.sin((t / seconds) * Math.PI * 2)) ** 1.5;
-    const white = Math.random() * 2 - 1;
-    low = low * coef + white * (1 - coef);
-    out[i] = low * swell;
-  }
-  return finish(loopify(out, sr), 0.72);
-}
-
-function forest(sr: number) {
-  const seconds = 7;
-  const n = Math.floor(sr * seconds);
-  const out = new Float32Array(n);
-  let low = 0;
-  const coef = Math.exp((-2 * Math.PI * 700) / sr);
-  for (let i = 0; i < n; i++) {
-    const white = Math.random() * 2 - 1;
-    low = low * coef + white * (1 - coef);
-    out[i] = low * 0.12;
-  }
-  for (let k = 0; k < 5; k++) {
-    const at = Math.floor(Math.random() * (n - sr));
-    const f = 1400 + Math.random() * 1800;
-    let phase = 0;
-    const len = Math.floor(sr * (0.08 + Math.random() * 0.16));
-    for (let i = 0; i < len; i++) {
-      const env = Math.sin((i / len) * Math.PI);
-      phase += (2 * Math.PI * (f + Math.sin(i / 40) * 80)) / sr;
-      out[at + i] += Math.sin(phase) * env * 0.18;
-    }
-  }
-  return finish(loopify(out, sr), 0.7);
-}
-
-function night(sr: number) {
-  const seconds = 4;
-  const n = Math.floor(sr * seconds);
-  const out = new Float32Array(n);
-  for (let k = 0; k < 18; k++) {
-    const at = Math.floor(Math.random() * (n - 800));
-    const f = 3200 + Math.random() * 2200;
-    let phase = 0;
-    const len = Math.floor(sr * 0.045);
-    for (let i = 0; i < len; i++) {
-      phase += (2 * Math.PI * f) / sr;
-      const env = Math.sin((i / len) * Math.PI);
-      out[at + i] += Math.sin(phase) * env * 0.22;
-    }
-  }
-  return finish(loopify(out, sr), 0.65);
-}
-
-function stream(sr: number) {
-  const seconds = 4;
-  const n = Math.floor(sr * seconds);
-  const out = new Float32Array(n);
-  let mid = 0;
-  const coef = Math.exp((-2 * Math.PI * 900) / sr);
-  for (let i = 0; i < n; i++) {
-    const white = Math.random() * 2 - 1;
-    mid = mid * coef + white * (1 - coef);
-    out[i] = mid * 0.45;
-    if (Math.random() < 0.01) {
-      let amp = 0.2 + Math.random() * 0.4;
-      const f = 500 + Math.random() * 700;
-      let phase = 0;
-      const damp = Math.exp(-1 / (sr * 0.04));
-      for (let k = 0; k < 700 && i + k < n; k++) {
-        phase += (2 * Math.PI * f) / sr;
-        out[i + k] += Math.sin(phase) * amp * 0.25;
-        amp *= damp;
-      }
-    }
-  }
-  return finish(loopify(out, sr), 0.7);
 }

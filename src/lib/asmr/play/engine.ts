@@ -6,8 +6,9 @@ import {
   type SpaceMode,
   type TriggerDef,
 } from "@/lib/asmr/play/catalog";
-import { balance, blendFoley, stereoMeter } from "./hybrid";
-import { buildBanks, type Bank } from "@/lib/asmr/play/synth";
+import { NatureMixer, type Notify } from "./nature";
+import { prepareBank, stereoMeter } from "./hybrid";
+import { buildBank, type Bank } from "@/lib/asmr/play/synth";
 
 export type Mix = {
   volume: number;
@@ -136,7 +137,18 @@ function roomBuffer(ctx: AudioContext) {
 
 export class PlayEngine {
   private ctx: AudioContext | null = null;
-  private banks: Map<string, Bank> | null = null;
+  private banks = new Map<string, Bank>();
+  private bank(id: string) {
+    const cached = this.banks.get(id);
+    if (cached) return cached;
+    const ctx = this.ctx!;
+    const bank = buildBank(ctx, id);
+    this.banks.set(id, bank);
+    void prepareBank(ctx, id, bank).then(() => {
+      if (this.wash.bank === id && this.wash.src?.buffer !== bank.loop) this.applyWash(true);
+    });
+    return bank;
+  }
   private buses: Bus[] = [];
   private nextBus = 0;
   private master: GainNode | null = null;
@@ -161,7 +173,8 @@ export class PlayEngine {
     bus: null as Bus | null,
     bank: "",
   };
-  private amb = new Map<string, { gain: GainNode; src: AudioBufferSourceNode }>();
+  private nature?: NatureMixer;
+  onNature?: Notify;
   private mix: Mix = { volume: 0.72, width: 0.78, room: 0.22, soft: 0.28 };
   private trigger: TriggerDef = TRIGGER_BY_ID.wood;
   private lastShot = new Map<string, number>();
@@ -186,10 +199,9 @@ export class PlayEngine {
   private fore = 0.8;
   private initialAmbience: Record<string, number> = {};
   queueAmbience(levels: Record<string, number>) {
-    this.initialAmbience = levels;
+    this.initialAmbience = { ...levels };
   }
-  private thunderLevel = 0;
-  private thunderAt = 0;
+
   private washId: string | null = null;
   private washLevel = 0;
   private washU = -0.35;
@@ -219,13 +231,6 @@ export class PlayEngine {
     if (!Ctor) throw new Error("เบราว์เซอร์นี้ไม่รองรับเสียง");
     const ctx = new Ctor({ latencyHint: "interactive" });
     this.ctx = ctx;
-    this.banks = buildBanks(ctx);
-    balance(this.banks);
-    void blendFoley(ctx, this.banks).then(() => {
-      // Swap a sounding loop only after the current stroke has died away.
-      if (!this.holding && this.speed < 0.02) this.applyTexture(true);
-      this.applyWash(true);
-    });
     const listener = ctx.listener;
     listener.positionX.value = 0;
     listener.positionY.value = 0;
@@ -294,7 +299,7 @@ export class PlayEngine {
     this.wash.gain.gain.value = 0.0001;
     this.wash.filter.connect(this.wash.gain);
     this.wash.gain.connect(this.wash.bus.input);
-    for (const bed of AMBIENCE) this.startAmb(bed.id);
+    this.nature = new NatureMixer(ctx, soft, (id, state) => this.onNature?.(id, state));
     this.applyMic(ctx.currentTime);
     this.applyWash(true);
     this.ready = true;
@@ -536,23 +541,20 @@ export class PlayEngine {
   }
 
   setAmbience(id: string, level: number) {
-    this.unlock();
-    if (id === "thunder") {
-      this.thunderLevel = clamp(level, 0, 1);
-      if (this.thunderAt <= 0) this.thunderAt = 500;
-      return;
+    if (!AMBIENCE.some((item) => item.id === id)) return;
+    if (!this.ctx) {
+      this.initialAmbience[id] = level;
+      if (!level) return;
     }
-    const node = this.amb.get(id);
-    if (!node || !this.ctx) return;
-    node.gain.gain.setTargetAtTime(clamp(level, 0, 1) * 0.55, this.ctx.currentTime, 0.08);
+    this.unlock();
+    this.nature?.set(id, clamp(level, 0, 1));
   }
 
   private shot(u: number, v: number, level: number) {
     const ctx = this.ctx;
-    const banks = this.banks;
     const id = this.trigger.shot;
-    if (!ctx || !banks || !id) return;
-    const bank = banks.get(id);
+    if (!ctx || !id) return;
+    const bank = this.bank(id);
     if (!bank || bank.shots.length === 0) return;
     let index = (Math.random() * bank.shots.length) | 0;
     const previous = this.lastShot.get(id);
@@ -658,9 +660,8 @@ export class PlayEngine {
 
   private applyTexture(restart: boolean) {
     const ctx = this.ctx;
-    const banks = this.banks;
     const id = this.trigger.texture;
-    if (!ctx || !banks || !this.texture.gain || !this.texture.filter || !this.texture.bus) return;
+    if (!ctx || !this.texture.gain || !this.texture.filter || !this.texture.bus) return;
     if (!id) {
       this.texture.gain.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.05);
       return;
@@ -668,10 +669,10 @@ export class PlayEngine {
     if (
       restart ||
       this.texture.bank !== id ||
-      (this.speed < 0.02 && this.texture.src?.buffer !== banks.get(id)?.loop)
+      (this.speed < 0.02 && this.texture.src?.buffer !== this.bank(id)?.loop)
     ) {
       this.texture.bank = id;
-      const bank = banks.get(id);
+      const bank = this.bank(id);
       if (bank?.loop) {
         this.startLoop(this.texture, bank.loop);
       }
@@ -730,9 +731,8 @@ export class PlayEngine {
 
   private applyWash(force: boolean) {
     const ctx = this.ctx;
-    const banks = this.banks;
     const id = this.washId;
-    if (!ctx || !banks || !this.wash.gain || !this.wash.filter || !this.wash.bus) return;
+    if (!ctx || !this.wash.gain || !this.wash.filter || !this.wash.bus) return;
     const def = id ? TRIGGER_BY_ID[id] : undefined;
     if (!def?.texture || this.washLevel < 0.02) {
       this.wash.gain.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.12);
@@ -740,7 +740,7 @@ export class PlayEngine {
     }
     if (force || this.wash.bank !== def.texture) {
       this.wash.bank = def.texture;
-      const bank = banks.get(def.texture);
+      const bank = this.bank(def.texture);
       if (bank?.loop) {
         this.startLoop(this.wash, bank.loop);
       }
@@ -754,38 +754,6 @@ export class PlayEngine {
       now,
       0.12,
     );
-  }
-
-  private tickThunder() {
-    if (this.thunderLevel < 0.02 || !this.ctx || !this.banks || !this.softFilter) return;
-    this.thunderAt -= 40;
-    if (this.thunderAt > 0) return;
-    const clap = Math.random() < 0.28 * this.thunderLevel;
-    const bank = this.banks.get(clap ? "thunder-clap" : "thunder-far");
-    const shot = bank?.shots[(Math.random() * (bank.shots.length || 1)) | 0];
-    if (!shot) return;
-    const src = this.ctx.createBufferSource();
-    src.buffer = shot;
-    const low = this.ctx.createBiquadFilter();
-    low.type = "lowpass";
-    low.frequency.value = clap ? 1600 + Math.random() * 1400 : 240 + Math.random() * 180;
-    const pan = this.ctx.createStereoPanner();
-    pan.pan.value = (Math.random() * 2 - 1) * 0.6;
-    const gain = this.ctx.createGain();
-    gain.gain.value = (clap ? 0.62 : 0.38) * this.thunderLevel * (0.65 + Math.random() * 0.45);
-    src.connect(low);
-    low.connect(pan);
-    pan.connect(gain);
-    gain.connect(this.softFilter);
-    src.start();
-    src.onended = () => {
-      src.disconnect();
-      low.disconnect();
-      pan.disconnect();
-      gain.disconnect();
-    };
-    const gap = (5000 + Math.random() * 16000) / (0.3 + this.thunderLevel);
-    this.thunderAt = gap;
   }
 
   private armRoll() {
@@ -804,21 +772,6 @@ export class PlayEngine {
     this.rollTimer = window.setTimeout(tick, roll[0]);
   }
 
-  private startAmb(id: string) {
-    const ctx = this.ctx;
-    const bank = this.banks?.get(id);
-    if (!ctx || !bank?.loop || !this.softFilter) return;
-    const src = ctx.createBufferSource();
-    src.buffer = bank.loop;
-    src.loop = true;
-    const gain = ctx.createGain();
-    gain.gain.value = 0.0001;
-    src.connect(gain);
-    gain.connect(this.softFilter);
-    src.start();
-    this.amb.set(id, { gain, src });
-  }
-
   private pump() {
     if (this.pumping) return;
     this.pumping = true;
@@ -830,7 +783,6 @@ export class PlayEngine {
       this.washU = clamp(this.washU + (Math.random() - 0.48) * 0.03, -0.92, 0.92);
       this.applyTexture(false);
       this.applyWash(false);
-      this.tickThunder();
 
       window.setTimeout(loop, 40);
     };
